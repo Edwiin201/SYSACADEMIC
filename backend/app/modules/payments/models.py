@@ -1,9 +1,13 @@
 """Modelos del módulo Pagos y Cobros.
 
-- Concepto de pago: matrícula, pensión, carnet, etc. (configurables).
-- Pago/cobro: obligación de un estudiante (matrícula) por un concepto
-  dentro de un período, con monto, fecha de vencimiento, estado y
-  abonos registrados.
+- `PaymentConcept`: concepto de pago (matrícula, pensión, carnet...) configurable.
+- `Payment`: **legacy** (obligación + abono en una misma fila). Se conserva y
+  sus filas se migran a las tablas nuevas en Fase G.
+- Fase G (propuesta de tesis): `Receivable` (`cuentas_por_cobrar`), `PaymentRecord`
+  (`pagos`, cabecera) y `PaymentRecordDetail` (`pago_detalles`, abonos). Al
+  registrar un pago se crea la cabecera + un abono y se recalcula el saldo y
+  estado de la cuenta (`fn_aplicar_pago_cuenta`). Los endpoints legacy de `/payments`
+  leen/escriben en estas tablas nuevas.
 """
 from datetime import date, datetime
 
@@ -17,11 +21,13 @@ from sqlalchemy import (
     UniqueConstraint,
     func,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 
 ESTADOS_PAGO = ("pendiente", "pagado", "parcial", "anulado")
+ESTADOS_CUENTA = ESTADOS_PAGO
+ESTADOS_PAGO_RECORD = ("realizado", "anulado")
 METODOS_PAGO = ("efectivo", "transferencia", "tarjeta", "deposito", "otros")
 
 
@@ -49,6 +55,7 @@ class PaymentConcept(Base):
 
 
 class Payment(Base):
+    """Registro legacy: obligación + abono en una sola fila (antes de Fase G)."""
     __tablename__ = "payments"
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -85,3 +92,98 @@ class Payment(Base):
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<Payment enrollment={self.enrollment_id} concept={self.concept_id} amount={self.amount}>"
+
+
+class Receivable(Base):
+    """Cuenta por cobrar (`cuentas_por_cobrar`, Fase G).
+
+    La deuda se descompone en `monto_original` y `saldo`. Cada abono se
+    registra como `PaymentRecord` + `PaymentRecordDetail` y recalcula el
+    saldo (equivalente Python a `fn_aplicar_pago_cuenta`).
+    """
+    __tablename__ = "cuentas_por_cobrar"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    institution_id: Mapped[int] = mapped_column(
+        ForeignKey("institutions.id", ondelete="CASCADE"), index=True
+    )
+    enrollment_id: Mapped[int] = mapped_column(
+        ForeignKey("enrollments.id", ondelete="CASCADE"), index=True
+    )
+    period_id: Mapped[int] = mapped_column(
+        ForeignKey("academic_periods.id", ondelete="RESTRICT"), index=True
+    )
+    concept_id: Mapped[int] = mapped_column(
+        ForeignKey("payment_concepts.id", ondelete="RESTRICT"), index=True
+    )
+    monto_original: Mapped[float] = mapped_column(Float, default=0)
+    saldo: Mapped[float] = mapped_column(Float, default=0)
+    due_date: Mapped[date | None] = mapped_column(Date)
+    # pendiente, pagado, parcial, anulado
+    estado: Mapped[str] = mapped_column(String(20), default="pendiente", index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "enrollment_id", "concept_id", "period_id",
+            name="uq_cuenta_enrollment_concept_period",
+        ),
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<Receivable enr={self.enrollment_id} concepto={self.concept_id} saldo={self.saldo}>"
+
+
+class PaymentRecord(Base):
+    """Cabecera de pago (`pagos`, Fase G)."""
+    __tablename__ = "pagos"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    institution_id: Mapped[int] = mapped_column(
+        ForeignKey("institutions.id", ondelete="CASCADE"), index=True
+    )
+    enrollment_id: Mapped[int] = mapped_column(
+        ForeignKey("enrollments.id", ondelete="CASCADE"), index=True
+    )
+    numero_operacion: Mapped[str | None] = mapped_column(String(80))
+    medio: Mapped[str] = mapped_column(String(20), default="efectivo", index=True)
+    monto_total: Mapped[float] = mapped_column(Float, default=0)
+    # realizado, anulado
+    estado: Mapped[str] = mapped_column(String(20), default="realizado", index=True)
+    fecha: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    detalles: Mapped[list["PaymentRecordDetail"]] = relationship(
+        back_populates="pago", cascade="all, delete-orphan"
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<PaymentRecord {self.medio} {self.monto_total}>"
+
+
+class PaymentRecordDetail(Base):
+    """Abono a una cuenta por cobrar (`pago_detalles`, Fase G)."""
+    __tablename__ = "pago_detalles"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pago_id: Mapped[int] = mapped_column(
+        ForeignKey("pagos.id", ondelete="CASCADE"), index=True
+    )
+    cuenta_id: Mapped[int] = mapped_column(
+        ForeignKey("cuentas_por_cobrar.id", ondelete="CASCADE"), index=True
+    )
+    monto_abono: Mapped[float] = mapped_column(Float, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    pago: Mapped[PaymentRecord] = relationship(back_populates="detalles")
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<PaymentRecordDetail pago={self.pago_id} cuenta={self.cuenta_id} abono={self.monto_abono}>"

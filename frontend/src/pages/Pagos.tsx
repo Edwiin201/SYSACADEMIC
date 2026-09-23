@@ -41,7 +41,24 @@ const STATUS_LABEL: Record<string, string> = {
 
 const METHODS = ['efectivo', 'transferencia', 'tarjeta', 'deposito', 'otros']
 
-type Tab = 'cobros' | 'conceptos'
+interface PaymentRecordDetail {
+  cuenta_id: number
+  concepto: string
+  monto_abono: number
+}
+
+interface PaymentRecord {
+  id: number
+  enrollment_id: number
+  numero_operacion: string | null
+  medio: string
+  monto_total: number
+  estado: string
+  fecha: string
+  abonos: PaymentRecordDetail[]
+}
+
+type Tab = 'cobros' | 'conceptos' | 'registros'
 
 export default function Pagos() {
   const { user } = useAuth()
@@ -63,10 +80,14 @@ export default function Pagos() {
         <button className={tab === 'conceptos' ? 'active' : ''} onClick={() => setTab('conceptos')}>
           🏷️ Conceptos
         </button>
+        <button className={tab === 'registros' ? 'active' : ''} onClick={() => setTab('registros')}>
+          🧾 Historial de operaciones
+        </button>
       </div>
 
       {tab === 'cobros' && <CobrosTab isAdmin={isAdmin} />}
       {tab === 'conceptos' && <ConceptosTab isAdmin={isAdmin} />}
+      {tab === 'registros' && <RegistrosTab />}
     </div>
   )
 }
@@ -513,6 +534,89 @@ function ConceptosTab({ isAdmin }: { isAdmin: boolean }) {
                     <button className="btn btn-ghost small-btn" onClick={() => remove(c.id)}>Eliminar</button>
                   </td>
                 )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  )
+}
+
+/* ── Historial de operaciones (Fase G) ─────────────────────────── */
+function RegistrosTab() {
+  const [periods, setPeriods] = useState<Period[]>([])
+  const [records, setRecords] = useState<PaymentRecord[]>([])
+  const [periodId, setPeriodId] = useState('')
+
+  useEffect(() => {
+    api.get<Period[]>('/academic-periods').then((res) => {
+      setPeriods(res.data)
+      const active = res.data.find((p) => p.is_active) ?? res.data[0]
+      setPeriodId(active ? String(active.id) : '')
+    })
+  }, [])
+
+  function load() {
+    api
+      .get<PaymentRecord[]>('/payments/records', {
+        params: { period_id: periodId || undefined },
+      })
+      .then((res) => setRecords(res.data))
+  }
+  useEffect(load, [periodId])
+
+  return (
+    <div className="panel">
+      <div className="row">
+        <label className="select-filter">
+          Período
+          <select value={periodId} onChange={(e) => setPeriodId(e.target.value)}>
+            <option value="">Todos</option>
+            {periods.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      {records.length === 0 ? (
+        <p className="muted">Aún no hay operaciones de pago registradas.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>N°</th>
+              <th>Fecha</th>
+              <th>Conceptos abonados</th>
+              <th>Método</th>
+              <th>N° operación</th>
+              <th>Monto</th>
+              <th>Estado</th>
+            </tr>
+          </thead>
+          <tbody>
+            {records.map((r) => (
+              <tr key={r.id}>
+                <td>#{r.id}</td>
+                <td>{new Date(r.fecha).toLocaleString()}</td>
+                <td>
+                  {r.abonos.map((a, i) => (
+                    <div key={a.cuenta_id}>
+                      {i + 1}. {a.concepto} — ${a.monto_abono.toFixed(2)}
+                    </div>
+                  ))}
+                </td>
+                <td>{r.medio}</td>
+                <td>{r.numero_operacion ?? '—'}</td>
+                <td><strong>${r.monto_total.toFixed(2)}</strong></td>
+                <td>
+                  {r.estado === 'realizado' ? (
+                    <span className="badge">Realizado</span>
+                  ) : (
+                    <span className="badge badge-danger">Anulado</span>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>

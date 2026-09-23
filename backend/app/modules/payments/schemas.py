@@ -81,5 +81,24 @@ class PaymentOut(PaymentRead):
     overdue: bool = False
 
 
+class PaymentRecordDetailOut(BaseModel):
+    """Abono dentro de un pago (pago_detalle)."""
+    cuenta_id: int
+    concepto: str
+    monto_abono: float
+
+
+class PaymentRecordOut(BaseModel):
+    """Pago cabecera con sus abonos (`pagos` + `pago_detalles`, Fase G)."""
+    id: int
+    enrollment_id: int
+    numero_operacion: str | None
+    medio: str
+    monto_total: float
+    estado: str
+    fecha: datetime
+    abonos: list[PaymentRecordDetailOut] = []
+
+
 class Message(BaseModel):
     detail: str

@@ -18,6 +18,7 @@ from app.modules.attendance.seed import backfill_sesiones
 from app.modules.grades.routes import router as grades_router
 from app.modules.grades.seed import backfill_evaluaciones
 from app.modules.payments.routes import router as payments_router
+from app.modules.payments.seed import backfill_cuentas
 from app.modules.people.routes import router as people_router
 from app.modules.people.seed import backfill_personas
 from app.modules.schedules.routes import router as schedules_router
@@ -92,6 +93,8 @@ async def lifespan(app: FastAPI):
     backfill_sesiones()
     # 6) Fase F: tipos de evaluación, subperíodos y notas legacy migradas
     backfill_evaluaciones()
+    # 7) Fase G: cobros legacy migrados a cuentas por cobrar y pagos
+    backfill_cuentas()
     seed_admin()
     seed_institution()
     yield

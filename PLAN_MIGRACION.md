@@ -264,22 +264,27 @@ da 409.
 
 ---
 
-### Fase G — Finanzas avanzadas (cuentas por cobrar y amortización)
+### Fase G — Finanzas avanzadas (cuentas por cobrar y amortización) ✅
 **BD:** tablas nuevas `cuentas_por_cobrar`, `pagos`, `pago_detalles`.
 
 **Backend:** la generación masiva (`POST /payments/generate`) ahora crea `cuentas_por_cobrar`
 (monto_original, vencimiento, estado PENDIENTE). Al registrar un pago se crea
 `pagos` (cabecera: operación, medio, monto) + `pago_detalles` (abono), y el saldo y
 estado de la cuenta se recalculan (equivalente Python a `fn_aplicar_pago_cuenta`;
-sobrepago → 400). Migración: cada `payments` actual pasa a una cuenta + un pago de
-liquidación (si tenía abono). El campo `paid_amount`/`payment_method` de `payments`
-deja de usarse.
+sobrepago → 400). Migración (`backfill_cuentas`): cada `payments` actual pasa a una
+cuenta + un pago de liquidación (si tenía abono), recalculando estado
+(pagado/parcial/pendiente) desde su saldo. El campo `paid_amount`/`payment_method`
+de `payments` deja de usarse (la tabla legacy se conserva). Los endpoints legacy
+`/payments` leen/escriben en las tablas nuevas manteniendo su contrato, y se agrega
+`GET /payments/records` (historial de operaciones con abonos por concepto).
 
 **Frontend:** los estados visibles (pendiente/parcial/pagado/anulado) y el historial
-de abonos por concepto se mantienen; nueva vista "Historial de operaciones".
+de abonos por concepto se mantienen; nueva pestaña "Historial de operaciones"
+(`GET /payments/records`).
 
 **Verificación:** pagar parcial (150 de 350) → saldo 200, estado PARCIAL; recalcular
-por duplicado sin doble cobro.
+por duplicado sin doble cobro (solo crea cuentas para matrículas que no tenían);
+sobrepago y eliminación de cobro con pagos → 409.
 
 ---
 

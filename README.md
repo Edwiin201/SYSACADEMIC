@@ -103,7 +103,7 @@ en [`docs/modelo_bd_propuesto.sql`](./docs/modelo_bd_propuesto.sql).
 | D | Matrícula por cursos y lista de espera (tablas `enrollment_courses`, `salon_waitlist`; flujo `sp_solicitar_matricula` con cupo/cola) | ✅ Implementado |
 | E | Asignaciones docentes, sesiones y asistencia por sesión (tablas `teacher_assignments`, `class_sessions`, `student_attendance`; `schedules.assignment_id`; docentes solo en sus asignaciones) | ✅ Implementado |
 | F | Subperiodos, evaluaciones y notas ponderadas (tablas `subperiods`, `evaluation_types`, `evaluations`, `notas`; promedio ponderado `fn_promedio_estudiante`; `grades` queda legacy) | ✅ Implementado |
-| G | Cuentas por cobrar, pagos y amortización | ⏳ Pendiente |
+| G | Cuentas por cobrar, pagos y amortización (tablas `cuentas_por_cobrar`, `pagos`, `pago_detalles`; pago = cabecera + abono que recalcula saldo `fn_aplicar_pago_cuenta`; historial de operaciones) | ✅ Implementado |
 | H | Becas, egreso, configuración y auditoría | ⏳ Pendiente |
 | I | Convergencia: procedimientos PostgreSQL, multi-tenant, limpieza | ⏳ Pendiente |
 
