@@ -303,6 +303,11 @@ select {
   width: auto;
 }
 
+.select-filter {
+  max-width: 320px;
+  margin-bottom: 16px;
+}
+
 /* ── Paneles y tablas ─────────────────────────── */
 .row {
   display: flex;

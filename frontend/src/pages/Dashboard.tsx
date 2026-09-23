@@ -10,6 +10,13 @@ const MODULES = [
     enConstruccion: false,
   },
   {
+    to: '/academico',
+    icon: '📚',
+    title: 'Estructura Académica',
+    desc: 'Carreras o niveles, grados, secciones y materias.',
+    enConstruccion: false,
+  },
+  {
     to: '/estudiantes',
     icon: '👩‍🎓',
     title: 'Estudiantes y Matrícula',
