@@ -3,6 +3,13 @@ import { useAuth } from '../context/AuthContext'
 
 const MODULES = [
   {
+    to: '/institucion',
+    icon: '🏛️',
+    title: 'Configuración',
+    desc: 'Tipo de institución, períodos académicos y escalas de notas.',
+    enConstruccion: false,
+  },
+  {
     to: '/estudiantes',
     icon: '👩‍🎓',
     title: 'Estudiantes y Matrícula',

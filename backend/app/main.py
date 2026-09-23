@@ -10,6 +10,8 @@ from app.core.database import Base, SessionLocal, engine
 from app.core.security import hash_password
 from app.modules.auth.models import User
 from app.modules.auth.routes import router as auth_router
+from app.modules.institutions.models import Institution
+from app.modules.institutions.routes import router as institutions_router
 
 
 def seed_admin() -> None:
@@ -34,11 +36,35 @@ def seed_admin() -> None:
         db.close()
 
 
+def seed_institution() -> None:
+    """Crea una institución de ejemplo si el sistema no tiene ninguna."""
+    db = SessionLocal()
+    try:
+        existing = db.scalar(select(Institution).limit(1))
+        if existing:
+            return
+        db.add(
+            Institution(
+                name="Mi Institución Educativa",
+                type="universidad",
+                acronym="MIE",
+            )
+        )
+        db.commit()
+        print(
+            "[OK] Institución de ejemplo creada. "
+            "Configúrala en el módulo Instituciones."
+        )
+    finally:
+        db.close()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Crea las tablas que faltan y siembra los datos iniciales
     Base.metadata.create_all(bind=engine)
     seed_admin()
+    seed_institution()
     yield
 
 
@@ -59,6 +85,7 @@ app.add_middleware(
 
 # ── Registro de módulos (cada uno es independiente) ────────────────
 app.include_router(auth_router, prefix="/api")
+app.include_router(institutions_router, prefix="/api")
 
 
 @app.get("/", include_in_schema=False)

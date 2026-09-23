@@ -4,6 +4,7 @@ import ProtectedRoute from './components/ProtectedRoute'
 import Layout from './components/Layout'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
+import Institucion from './pages/Institucion'
 import ModuloEnConstruccion from './pages/ModuloEnConstruccion'
 
 export default function App() {
@@ -17,6 +18,7 @@ export default function App() {
       <Route element={<ProtectedRoute />}>
         <Route element={<Layout />}>
           <Route path="/" element={<Dashboard />} />
+          <Route path="/institucion" element={<Institucion />} />
           <Route
             path="/estudiantes"
             element={<ModuloEnConstruccion nombre="Estudiantes y Matrícula" />}

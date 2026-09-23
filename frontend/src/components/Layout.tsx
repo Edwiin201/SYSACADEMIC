@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext'
 
 const MODULES = [
   { to: '/', label: 'Inicio', end: true },
+  { to: '/institucion', label: 'Institución' },
   { to: '/estudiantes', label: 'Estudiantes' },
   { to: '/notas', label: 'Notas' },
   { to: '/asistencia', label: 'Asistencia' },

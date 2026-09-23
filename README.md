@@ -78,7 +78,7 @@ Abre **http://localhost:5173** en Chrome e inicia sesión.
 |------|--------|--------|
 | 1 | Backend base + Auth (login, roles, JWT) | ✅ Implementado |
 | 2 | Frontend base (login + dashboard) | ✅ Implementado |
-| 3 | Instituciones (configuración universidad/colegio) | ⏳ Pendiente |
+| 3 | Instituciones (configuración universidad/colegio) | ✅ Implementado |
 | 4 | Académico (niveles, carreras, grados, materias) | ⏳ Pendiente |
 | 5 | Estudiantes y Matrícula | ⏳ Pendiente |
 | 6 | Notas y Calificaciones | ⏳ Pendiente |
