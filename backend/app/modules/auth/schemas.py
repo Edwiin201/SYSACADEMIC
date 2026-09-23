@@ -42,6 +42,8 @@ class UserRead(BaseModel):
     role: str
     is_active: bool
     created_at: datetime
+    # Permisos RBAC del rol del usuario (se llena en /me)
+    permisos: list[str] = []
 
 
 class Message(BaseModel):

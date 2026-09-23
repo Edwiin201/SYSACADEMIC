@@ -1,0 +1,266 @@
+# PLAN DE MIGRACIÓN — SYSACADEMIC hacia el modelo de datos propuesto
+
+**Objetivo:** evolucionar el esquema actual (15 tablas, lógica en Python) hacia la
+propuesta de base de datos que se preparó para la tesis (~40 tablas, RBAC,
+multi-tenant, procedimientos almacenados, auditoría), **sin romper** el sistema que
+ya funciona (API + frontend React).
+
+---
+
+## 0. Estrategia general
+
+1. **Fases aditivas:** cada fase agrega tablas nuevas (que `create_all` crea solas)
+   y solo altera tablas existentes de forma **idempotente** (nunca destructiva).
+2. **Runner de migraciones:** hoy `main.py` solo hace `Base.metadata.create_all` en
+   el `lifespan`. Para los cambios que tocan tablas existentes se agrega
+   `backend/app/core/migrations.py`, que ejecuta sentencias seguras del tipo:
+   - `ALTER TABLE ... ADD COLUMN IF NOT EXISTS ...`
+   - `CREATE UNIQUE INDEX IF NOT EXISTS ...`
+   - `CREATE INDEX ... WHERE ...` (índices parciales)
+   Se ejecuta justo después de `create_all`. Es idempotente: se puede correr N veces.
+3. **Backfill idempotente:** los seeds (como `seed_admin`) migran/rellenan datos
+   existentes solo si faltan (mismo patrón "si ya existe, no hacer nada").
+4. **Compatibilidad de API/frontend:** mientras un módulo no se migra del todo, la
+   API sigue devolviendo los campos antiguos (p. ej. `role`), calculándolos a partir
+   de las tablas nuevas. El frontend **no se rompe en ninguna fase**.
+5. **Nombres de tablas:** se conservan los nombres actuales en inglés para las
+   tablas existentes (evita churn y riesgo). Las tablas nuevas siguen la convención
+   del código (inglés). La sección 2 documenta el mapeo exacto tabla ↔ propuesta de
+   tesis, para el diagrama ER y anexos. (Alternativa opcional: renombrar todo al
+   español en una fase final — ver Fase I.)
+
+---
+
+## 1. Estado actual y estado objetivo (resumen)
+
+| Módulo | Actual | Propuesta (tu SQL) |
+|---|---|---|
+| Auth | `users` con `role` string | `roles`, `permisos`, `rol_permisos`, `usuarios` |
+| Institutions | `institutions`, `academic_periods`, `grading_scales` | `instituciones`, `periodos_academicos`, `subperiodos_academicos`, `configuracion_institucion` |
+| Academics | `academic_programs`, `grade_levels`, `sections`, `subjects` | `niveles_academicos`, `programas_academicos`, `grados_ciclos`, `planes_estudio`, `plan_estudio_cursos`, `cursos`, `salones`, `aulas` |
+| Students | `students` (representante embebido), `enrollments` | `personas`, `estudiantes`, `docentes`, `apoderados`, `estudiante_apoderado`, `matriculas`, `matricula_cursos`, `salon_lista_espera` |
+| Schedules | `schedules` (+ `teacher_user_id`) | `asignaciones_docentes`, `horarios`, `aulas` |
+| Attendance | `attendance` (matrícula + fecha) | `sesiones_clase`, `asistencias_estudiantes` |
+| Grades | `grades` (parciales por matrícula+materia) | `subperiodos_academicos`, `tipos_evaluacion`, `evaluaciones`, `notas` |
+| Payments | `payment_concepts`, `payments` (obligación+abono juntos) | `conceptos_pago`, `becas_convenios`, `estudiante_beneficios`, `cuentas_por_cobrar`, `pagos`, `pago_detalles` |
+| — | (no existe) | `expedientes_egreso`, `auditoria`, `configuracion_institucion` |
+
+---
+
+## 2. Mapeo de tablas (para la tesis)
+
+| Actual (código) | Propuesta (tesis) | Tipo de cambio |
+|---|---|---|
+| `institutions` | `instituciones` | Renombrar campos (codigo, razon_social, logo_url, estado) |
+| `academic_periods` | `periodos_academicos` | + `es_actual` (índice parcial), `cerrado`, `estado` |
+| `grading_scales` | parte de `configuracion_institucion` | Fusionar al final (Fase H) |
+| `users` | `usuarios` + `personas` | Separar credenciales de datos personales |
+| `students` | `estudiantes` + `personas` + `usuario` | Mover campos de representante a `apoderados` |
+| `enrollments` | `matriculas` + `matricula_cursos` | + salón, plan de estudio, cursos inscritos |
+| `sections` | `salones` | Pasa a tener período, capacidad, turno |
+| `subjects` | `cursos` | + FK a institucion, descripcion, horas |
+| `academic_programs` | `programas_academicos` + `niveles_academicos` | + duración, nivel |
+| `grade_levels` | `grados_ciclos` | + nivel, programa, orden |
+| `schedules` | `asignaciones_docentes` + `horarios` | Horario cuelga de la asignación |
+| `attendance` | `sesiones_clase` + `asistencias_estudiantes` | Asistencia cuelga de la sesión |
+| `grades` | `evaluaciones` + `notas` | Nota por evaluación (peso, cierre) |
+| `payment_concepts` | `conceptos_pago` | + monto_base |
+| `payments` | `cuentas_por_cobrar` + `pagos` + `pago_detalles` | Separar obligación, operación y abono |
+| — | `roles`, `permisos`, `rol_permisos` | Nuevo |
+| — | `docentes`, `apoderados`, `estudiante_apoderado` | Nuevo |
+| — | `planes_estudio`, `plan_estudio_cursos`, `aulas`, `salon_lista_espera` | Nuevo |
+| — | `becas_convenios`, `estudiante_beneficios` | Nuevo |
+| — | `expedientes_egreso`, `auditoria` | Nuevo |
+
+---
+
+## 3. Fases de migración
+
+### Fase A — Base institucional y RBAC *(no rompe nada)*
+**BD:** tablas nuevas `roles`, `permisos`, `rol_permisos` (additivas, las crea `create_all`).
+Alter idempotente a `users`: `institucion_id` y `rol_id` (nullable). Seed de roles y
+permisos tal cual tu script (SUPERADMIN, ADMIN_INSTITUCION, DOCENTE, ESTUDIANTE,
+APODERADO + los 19 permisos).
+
+**Backend:** backfill que mapea `users.role` → `rol_id` (admin→SUPERADMIN/ADMIN_INSTITUCION,
+docente→DOCENTE, estudiante→ESTUDIANTE, representante→APODERADO). Helper
+`tiene_permiso(user, "modulo:accion")` en `core/deps.py` (equivalente Python de
+`fn_usuario_tiene_permiso`). El login devuelve `role` (calculado desde el rol) **más**
+la lista `permisos`, para no romper el frontend.
+
+**Frontend:** sin cambios (sigue leyendo `role`).
+
+**Verificación:** login admin/docente/estudiante sin cambios + `/me` expone permisos.
+
+---
+
+### Fase B — Personas, docentes y apoderados
+**BD:** tablas nuevas `personas`, `docentes`, `apoderados`, `estudiante_apoderado`.
+
+**Backend:** migración de `students` → `personas` (backfill idempotente: crea la
+persona desde los datos del estudiante y enlaza `persona_id`). Los campos
+`representative_*` actuales se convierten en un `apoderado` + `estudiante_apoderado`
+(solo donde haya representante). CRUD de docentes (crear usuario+persona+docente,
+como ya se hace con estudiantes). Al final de la fase, `users.role` deja de usarse
+en el backend (queda en la tabla solo como dato) y se elimina con `DROP COLUMN`.
+
+**Frontend:** la página Estudiantes gana una pestaña "Apoderados" (vincular/crear);
+nueva página/tab Docentes. El sidebar sigue filtrando por `role`.
+
+**Verificación:** crear estudiante sigue creando su usuario; crear docente le asigna
+rol DOCENTE y persona; login de apoderado (nuevo) funciona.
+
+---
+
+### Fase C — Malla curricular, salones y aulas
+**BD:** tablas nuevas `niveles_academicos`, `planes_estudio`, `plan_estudio_cursos`,
+`salones`, `aulas`. A `enrollments` se le agrega `salon_id` (nullable). `sections`
+queda en desuso (no se elimina hasta Fase I).
+
+**Backend:** CRUD de planes (con cursos y créditos requeridos), salones (período +
+grado + sección + capacidad + turno) y aulas. El endpoint de matrícula acepta
+opcionalmente `salon_id`.
+
+**Frontend:** la página Académico gana pestañas "Planes de estudio", "Salones",
+"Aulas".
+
+**Verificación:** crear un plan con 5 cursos obligatorios; crear salón con capacidad.
+
+---
+
+### Fase D — Matrícula por cursos y lista de espera
+**BD:** tablas nuevas `matricula_cursos`, `salon_lista_espera`.
+
+**Backend:** el servicio de matrícula se convierte en el equivalente Python de
+`sp_solicitar_matricula`: valida salón activo del período, rechaza doble matrícula,
+computa ocupación vs capacidad; si hay cupo crea la matrícula y **puebla los cursos
+obligatorios** del plan (`plan_estudio_cursos` → `matricula_cursos`); si no, inserta
+en la cola con posición = MAX+1 (con bloqueo/FOR UPDATE, igual que el script).
+
+**Frontend:** al matricular se elige salón y se muestra el resumen de cursos
+inscritos; sección "Lista de espera" en Estudiantes.
+
+**Verificación:** matricular en un salón lleno encola sin error; matricular con cupo
+genera los cursos del plan.
+
+---
+
+### Fase E — Asignaciones docentes, horarios y sesiones
+**BD:** tablas nuevas `asignaciones_docentes`, `sesiones_clase`. Alter a `schedules`
+para agregar `asignacion_id` (nullable). Nueva tabla `asistencias_estudiantes`.
+
+**Backend:** al crear un horario se crea (o reusa) la **asignación** período+docente+
+curso+salón, y el horario cuelga de ella. Migración: los horarios actuales se agrupan
+por (período, docente, curso, grado/sección) → asignaciones (reusando `teacher_user_id`,
+que se reemplaza por `docente_id`). Reescritura del módulo Asistencia: registrar
+asistencia crea la sesión (upsert por asignación+fecha+hora) y las asistencias por
+(estudiante de la matrícula), validando que el estudiante pertenezca al salón del
+curso (misma regla que el trigger `fn_validar_asistencia_estudiante`).
+
+**Frontend:** la UI de horario semanal y de asistencia **no cambia** (solo cambia el
+backend); gana "Docente" seleccionado por asignación y aula física opcional.
+
+**Verificación:** asistencia registrada por fecha+curso sigue funcionando; un docente
+solo puede registrar en sus asignaciones (403 si intenta otra).
+
+---
+
+### Fase F — Subperiodos, evaluaciones y notas ponderadas *(la más pesada)*
+**BD:** tablas nuevas `subperiodos_academicos`, `tipos_evaluacion`, `evaluaciones`,
+`notas`. La tabla `grades` queda marcada como legacy.
+
+**Backend:** migración de las filas de `grades` → para cada (matrícula, materia) se
+crean las evaluaciones "Parcial 1/2/3" y "Final" (configurables) en el subperiodo
+activo y su nota correspondiente; el promedio ponderado (`fn_promedio_estudiante`)
+reemplaza al promedio simple en Python, respetando `peso` de cada evaluación. Se
+conserva el endpoint `POST /grades/bulk` (sigue calculando promedio y aprobado) pero
+escribe en `notas`. Opcional: cerrar subperiodo (equivalente a `sp_cerrar_subperiodo`).
+
+**Frontend:** la página Notas mantiene la vista actual (parciales + final) y gana
+una vista "Evaluaciones" para docentes/admin.
+
+**Verificación:** las notas existentes se ven idénticas tras la migración; cambiar el
+peso de una evaluación recalcula el promedio.
+
+---
+
+### Fase G — Finanzas avanzadas (cuentas por cobrar y amortización)
+**BD:** tablas nuevas `cuentas_por_cobrar`, `pagos`, `pago_detalles`.
+
+**Backend:** la generación masiva (`POST /payments/generate`) ahora crea `cuentas_por_cobrar`
+(monto_original, vencimiento, estado PENDIENTE). Al registrar un pago se crea
+`pagos` (cabecera: operación, medio, monto) + `pago_detalles` (abono), y el saldo y
+estado de la cuenta se recalculan (equivalente Python a `fn_aplicar_pago_cuenta`;
+sobrepago → 400). Migración: cada `payments` actual pasa a una cuenta + un pago de
+liquidación (si tenía abono). El campo `paid_amount`/`payment_method` de `payments`
+deja de usarse.
+
+**Frontend:** los estados visibles (pendiente/parcial/pagado/anulado) y el historial
+de abonos por concepto se mantienen; nueva vista "Historial de operaciones".
+
+**Verificación:** pagar parcial (150 de 350) → saldo 200, estado PARCIAL; recalcular
+por duplicado sin doble cobro.
+
+---
+
+### Fase H — Becas, egreso, configuración y auditoría
+**BD:** tablas nuevas `becas_convenios`, `estudiante_beneficios`, `expedientes_egreso`,
+`auditoria`, `configuracion_institucion`.
+
+**Backend:** aplica descuento automático (porcentaje o monto fijo) al emitir la cuenta
+(equivalente a `fn_calcular_descuento_cuenta`); el expediente de egreso calcula
+créditos obtenidos y promedio ponderado desde `notas` y el plan (equivalente a
+`fn_promedio_estudiante` + créditos exigidos). `configuracion_institucion` absorbe los
+valores de la `grading_scales` activa (nota_min/max). Se registra auditoría en las
+acciones críticas (update de nota, egreso, pagos).
+
+**Frontend:** pestañas "Becas y convenios" y "Expedientes/egreso" (admin); asignar
+beca a estudiante por período.
+
+**Verificación:** emitir una cuenta con beca 50% → descuento y saldo correctos;
+informe de egreso muestra créditos y promedio.
+
+---
+
+### Fase I — Convergencia e integridad en la BD (opcional, para la tesis)
+- **Portar la lógica crítica a PostgreSQL:** `sp_solicitar_matricula`, `sp_registrar_pago`,
+  `sp_registrar_asistencia`, `sp_cerrar_subperiodo`; los endpoints del backend pasan a
+  invocar los procedimientos (o se documentan como invocados por la app) para que el
+  SQL de la tesis sea real.
+- **Multi-institución funcional:** vista/servicio de "institución activa" para el
+  superadmin y aislamiento real de datos por `institucion_id`.
+- **Limpieza:** eliminar tablas legacy (`grades`, `sections`) y columnas sobrantes
+  (`users.role`, `schedules.teacher_user_id`).
+- **Opcional:** renombrar tablas/columnas al español de la propuesta (ALTER TABLE
+  RENAME, una sola vez) para que coincida 1:1 con el script de la tesis, y regenerar
+  el DDL final desde los modelos.
+- **Entregable:** script DDL completo (equivalente a tu SQL) generado desde los
+  modelos + diagrama ER de la versión final.
+
+---
+
+## 4. Decisiones tomadas (se pueden cambiar)
+
+1. **No eliminar nada hasta la Fase I:** toda fase es aditiva; legacy se depura al final.
+2. **Lógica primero en Python, portada a BD al final (Fase I):** mantiene la
+   arquitectura actual (módulos independientes, fácil de depurar y de demostrar por
+   API) y reserva los procedimientos almacenados como "módulo de integridad" de la tesis.
+3. **Nombres en inglés** para tablas existentes/nuevas, con mapeo documentado (sección 2).
+   Se puede renombrar todo al español en la Fase I si la tesis lo requiere.
+4. **Mecánica de migración:** runner idempotente (`core/migrations.py`) porque
+   `create_all` no altera tablas; los cambios siempre son `ADD COLUMN IF NOT EXISTS`,
+   `CREATE ... IF NOT EXISTS`, seeds condicionales.
+
+## 5. Orden y dependencias
+
+```
+A (RBAC) → B (personas/docentes) → C (plan/salones) → D (matrícula/cola)
+                                                        ↓
+E (asignaciones/sesiones) → F (evaluaciones) → G (finanzas) → H (becas/egreso/auditoría)
+                                                        ↓
+                                                    I (convergencia)
+```
+
+Cada fase termina con: API levantada, `tsc -b` limpio, y las pruebas manuales del
+criterio de verificación pasando. Las fases A–H son incrementales y no requieren
+borrar la base ni perder los datos demo.

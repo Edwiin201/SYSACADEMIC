@@ -4,15 +4,17 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.deps import get_current_user, require_roles
+from app.core.deps import get_current_user, listar_permisos, require_roles
 from app.core.security import create_access_token, hash_password, verify_password
-from app.modules.auth.models import User
+from app.modules.auth.models import Role, User
 from app.modules.auth.schemas import (
     LoginRequest,
     TokenResponse,
     UserCreate,
     UserRead,
 )
+from app.modules.auth.seed import codigo_para_usuario
+from app.modules.institutions.models import Institution
 
 router = APIRouter(prefix="/auth", tags=["Autenticación y usuarios"])
 
@@ -31,9 +33,11 @@ def login(data: LoginRequest, db: Session = Depends(get_db)):
 
 
 @router.get("/me", response_model=UserRead)
-def me(user: User = Depends(get_current_user)):
-    """Devuelve los datos del usuario autenticado."""
-    return user
+def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Devuelve los datos del usuario autenticado y sus permisos RBAC."""
+    data = UserRead.model_validate(user)
+    data.permisos = listar_permisos(db, user)
+    return data
 
 
 @router.post("/users", response_model=UserRead, status_code=status.HTTP_201_CREATED)
@@ -52,12 +56,18 @@ def create_user(
         raise HTTPException(
             status.HTTP_409_CONFLICT, "El nombre de usuario o el email ya existen"
         )
+    rol = db.scalar(
+        select(Role).where(Role.code == codigo_para_usuario(data.role))
+    )
+    institucion = db.scalar(select(Institution).limit(1))
     user = User(
         username=data.username,
         email=data.email,
         full_name=data.full_name,
         hashed_password=hash_password(data.password),
         role=data.role,
+        role_id=rol.id if rol else None,
+        institution_id=None if data.role == "admin" else (institucion.id if institucion else None),
     )
     db.add(user)
     db.commit()

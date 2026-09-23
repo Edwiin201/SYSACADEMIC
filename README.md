@@ -88,6 +88,24 @@ Abre **http://localhost:5173** en Chrome e inicia sesión.
 | 10 | Usuarios y permisos desde la interfaz | ✅ Implementado |
 | 11 | Documentación y manual de la tesis | ⏳ Pendiente |
 
+### 🗺️ Migración hacia el modelo de datos propuesto (tesis)
+
+El sistema evoluciona por fases hacia la propuesta de base de datos de la tesis
+(40+ tablas, RBAC, multi-tenant, procedimientos almacenados). El plan completo
+está en [`PLAN_MIGRACION.md`](./PLAN_MIGRACION.md).
+
+| Fase | Alcance | Estado |
+|------|---------|--------|
+| A | RBAC: roles, permisos y matriz rol↔permiso (tablas `roles`, `permissions`, `role_permissions`) + `/me` con permisos | ✅ Implementado |
+| B | Personas, docentes y apoderados | ⏳ Pendiente |
+| C | Malla curricular, salones y aulas | ⏳ Pendiente |
+| D | Matrícula por cursos y lista de espera | ⏳ Pendiente |
+| E | Asignaciones docentes, sesiones y asistencia por sesión | ⏳ Pendiente |
+| F | Subperiodos, evaluaciones y notas ponderadas | ⏳ Pendiente |
+| G | Cuentas por cobrar, pagos y amortización | ⏳ Pendiente |
+| H | Becas, egreso, configuración y auditoría | ⏳ Pendiente |
+| I | Convergencia: procedimientos PostgreSQL, multi-tenant, limpieza | ⏳ Pendiente |
+
 ---
 
 ## 🔐 Roles del sistema

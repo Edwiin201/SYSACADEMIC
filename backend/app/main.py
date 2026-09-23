@@ -7,9 +7,11 @@ from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.database import Base, SessionLocal, engine
+from app.core.migrations import run_migrations
 from app.core.security import hash_password
-from app.modules.auth.models import User
+from app.modules.auth.models import Role, User
 from app.modules.auth.routes import router as auth_router
+from app.modules.auth.seed import backfill_user_rbac, seed_roles_permisos
 from app.modules.academics.routes import router as academics_router
 from app.modules.attendance.routes import router as attendance_router
 from app.modules.grades.routes import router as grades_router
@@ -21,12 +23,16 @@ from app.modules.institutions.routes import router as institutions_router
 
 
 def seed_admin() -> None:
-    """Crea el administrador inicial si no existe (username: admin)."""
+    """Crea el administrador inicial si no existe (username: admin).
+
+    El admin se mapea al rol RBAC SUPERADMIN (global, institution_id NULL).
+    """
     db = SessionLocal()
     try:
         existing = db.scalar(select(User).where(User.username == "admin"))
         if existing:
             return
+        superadmin = db.scalar(select(Role).where(Role.code == "SUPERADMIN"))
         db.add(
             User(
                 username="admin",
@@ -34,6 +40,8 @@ def seed_admin() -> None:
                 full_name="Administrador del Sistema",
                 hashed_password=hash_password("admin123"),
                 role="admin",
+                role_id=superadmin.id if superadmin else None,
+                institution_id=None,  # SUPERADMIN global
             )
         )
         db.commit()
@@ -67,8 +75,12 @@ def seed_institution() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Crea las tablas que faltan y siembra los datos iniciales
+    # 1) Crea tablas nuevas que falten; 2) migraciones idempotentes (ALTERs)
     Base.metadata.create_all(bind=engine)
+    run_migrations()
+    # 3) Semillas RBAC: roles/permisos, vinculacion de usuarios y admin inicial
+    seed_roles_permisos()
+    backfill_user_rbac()
     seed_admin()
     seed_institution()
     yield
