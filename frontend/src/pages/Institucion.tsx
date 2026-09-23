@@ -31,7 +31,7 @@ interface GradingScale {
   min_pass_value: number
 }
 
-type Tab = 'institucion' | 'periodos' | 'escalas'
+type Tab = 'institucion' | 'periodos' | 'escalas' | 'config' | 'auditoria'
 
 const PERIOD_TYPES = [
   { value: 'semestre', label: 'Semestre' },
@@ -40,6 +40,8 @@ const PERIOD_TYPES = [
   { value: 'bimestre', label: 'Bimestre' },
   { value: 'anio', label: 'Año escolar' },
 ]
+
+const MONEDAS = ['PEN', 'USD', 'EUR', 'COP', 'MXN']
 
 const TIPO_LABEL: Record<string, string> = {
   universidad: 'Universidad',
@@ -69,11 +71,19 @@ export default function Institucion() {
         <button className={tab === 'escalas' ? 'active' : ''} onClick={() => setTab('escalas')}>
           📊 Escalas de notas
         </button>
+        <button className={tab === 'config' ? 'active' : ''} onClick={() => setTab('config')}>
+          ⚙️ Configuración
+        </button>
+        <button className={tab === 'auditoria' ? 'active' : ''} onClick={() => setTab('auditoria')}>
+          🛡️ Auditoría
+        </button>
       </div>
 
       {tab === 'institucion' && <InstitucionTab isAdmin={isAdmin} />}
       {tab === 'periodos' && <PeriodosTab isAdmin={isAdmin} />}
       {tab === 'escalas' && <EscalasTab isAdmin={isAdmin} />}
+      {tab === 'config' && <ConfigTab isAdmin={isAdmin} />}
+      {tab === 'auditoria' && <AuditoriaTab isAdmin={isAdmin} />}
     </div>
   )
 }
@@ -528,6 +538,214 @@ function EscalasTab({ isAdmin }: { isAdmin: boolean }) {
                     </button>
                   </td>
                 )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  )
+}
+
+/* ── Configuración institucional (Fase H) ──────────────────────── */
+interface InstitutionConfig {
+  id: number
+  institution_id: number
+  nota_min: number
+  nota_max: number
+  nota_aprobatoria: number
+  tipo_periodo: string
+  moneda: string
+}
+
+function ConfigTab({ isAdmin }: { isAdmin: boolean }) {
+  const [config, setConfig] = useState<InstitutionConfig | null>(null)
+  const [form, setForm] = useState({
+    nota_min: '0',
+    nota_max: '20',
+    nota_aprobatoria: '10.5',
+    tipo_periodo: 'semestre',
+    moneda: 'PEN',
+  })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+
+  useEffect(() => {
+    api
+      .get<InstitutionConfig>('/institutions/config')
+      .then((res) => {
+        setConfig(res.data)
+        setForm({
+          nota_min: String(res.data.nota_min),
+          nota_max: String(res.data.nota_max),
+          nota_aprobatoria: String(res.data.nota_aprobatoria),
+          tipo_periodo: res.data.tipo_periodo,
+          moneda: res.data.moneda,
+        })
+      })
+      .catch(() => setError('Configuración no disponible: crea la institución y la escala de notas.'))
+  }, [])
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true); setError(''); setMessage('')
+    try {
+      await api.put('/institutions/config', {
+        nota_min: Number(form.nota_min),
+        nota_max: Number(form.nota_max),
+        nota_aprobatoria: Number(form.nota_aprobatoria),
+        tipo_periodo: form.tipo_periodo,
+        moneda: form.moneda,
+      })
+      setMessage('Configuración guardada. Se usa para el egreso y el sistema.')
+    } catch (err: unknown) {
+      const ex = err as { response?: { data?: { detail?: string } } }
+      setError(ex.response?.data?.detail ?? 'Error al guardar la configuración')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="panel">
+      <p className="muted">
+        Absorbe los valores de la escala de notas activa (nota_min / nota_max)
+        y define la nota aprobatoria, el tipo de período y la moneda. La nota
+        aprobatoria se usa para calcular los créditos aprobados en el egreso.
+      </p>
+      {!config && error && <p className="error">{error}</p>}
+      {config && (
+        <form onSubmit={handleSubmit} className="form-grid card">
+          <h2 className="full">Parámetros institucionales</h2>
+          <label>
+            Nota mínima
+            <input type="number" step="0.01" min="0" value={form.nota_min} onChange={(e) => setForm({ ...form, nota_min: e.target.value })} required />
+          </label>
+          <label>
+            Nota máxima
+            <input type="number" step="0.01" min="0" value={form.nota_max} onChange={(e) => setForm({ ...form, nota_max: e.target.value })} required />
+          </label>
+          <label>
+            Nota aprobatoria
+            <input type="number" step="0.01" min="0" value={form.nota_aprobatoria} onChange={(e) => setForm({ ...form, nota_aprobatoria: e.target.value })} required />
+          </label>
+          <label>
+            Tipo de período
+            <select value={form.tipo_periodo} onChange={(e) => setForm({ ...form, tipo_periodo: e.target.value })}>
+              {PERIOD_TYPES.map((p) => (
+                <option key={p.value} value={p.value}>{p.label}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Moneda
+            <select value={form.moneda} onChange={(e) => setForm({ ...form, moneda: e.target.value })}>
+              {MONEDAS.map((m) => (
+                <option key={m} value={m}>{m}</option>
+              ))}
+            </select>
+          </label>
+          {error && <p className="error full">{error}</p>}
+          {message && <p className="ok full">{message}</p>}
+          {isAdmin && (
+            <button className="btn btn-primary full" disabled={busy}>
+              {busy ? 'Guardando…' : 'Guardar configuración'}
+            </button>
+          )}
+        </form>
+      )}
+    </div>
+  )
+}
+
+/* ── Auditoría (Fase H) ─────────────────────────────────────────── */
+interface AuditEntry {
+  id: number
+  username: string | null
+  tabla: string
+  operacion: string
+  registro_id: number | null
+  detalle: Record<string, unknown> | null
+  fecha: string
+}
+
+function AuditoriaTab({ isAdmin }: { isAdmin: boolean }) {
+  const [entries, setEntries] = useState<AuditEntry[]>([])
+  const [filters, setFilters] = useState({ tabla: '', operacion: '' })
+  const [reload, setReload] = useState(0)
+
+  useEffect(() => {
+    if (!isAdmin) return
+    api
+      .get<AuditEntry[]>('/audit', {
+        params: {
+          tabla: filters.tabla || undefined,
+          operacion: filters.operacion || undefined,
+        },
+      })
+      .then((res) => setEntries(res.data))
+  }, [isAdmin, filters.tabla, filters.operacion, reload])
+
+  if (!isAdmin) {
+    return <p className="muted">Solo los administradores pueden ver la auditoría.</p>
+  }
+
+  const summary = (d: Record<string, unknown> | null) => {
+    if (!d) return '—'
+    try {
+      return JSON.stringify(d).slice(0, 120)
+    } catch {
+      return '—'
+    }
+  }
+
+  return (
+    <div className="panel">
+      <div className="row">
+        <label className="select-filter">
+          Tabla
+          <input
+            value={filters.tabla}
+            placeholder="Ej.: notas, pagos"
+            onChange={(e) => setFilters({ ...filters, tabla: e.target.value })}
+          />
+        </label>
+        <label className="select-filter">
+          Operación
+          <select value={filters.operacion} onChange={(e) => setFilters({ ...filters, operacion: e.target.value })}>
+            <option value="">Todas</option>
+            <option value="INSERT">INSERT</option>
+            <option value="UPDATE">UPDATE</option>
+            <option value="DELETE">DELETE</option>
+          </select>
+        </label>
+        <button className="btn btn-ghost small-btn" onClick={() => setReload((r) => r + 1)}>↻ Recargar</button>
+      </div>
+
+      {entries.length === 0 ? (
+        <p className="muted">Sin eventos de auditoría registrados.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Fecha</th>
+              <th>Usuario</th>
+              <th>Tabla</th>
+              <th>Op.</th>
+              <th>Registro</th>
+              <th>Detalle</th>
+            </tr>
+          </thead>
+          <tbody>
+            {entries.map((e) => (
+              <tr key={e.id}>
+                <td>{new Date(e.fecha).toLocaleString()}</td>
+                <td>{e.username ?? '—'}</td>
+                <td>{e.tabla}</td>
+                <td><span className="badge">{e.operacion}</span></td>
+                <td>{e.registro_id ?? '—'}</td>
+                <td title={summary(e.detalle)}>{summary(e.detalle)}</td>
               </tr>
             ))}
           </tbody>

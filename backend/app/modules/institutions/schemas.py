@@ -4,7 +4,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
-from app.modules.institutions.models import TIPOS_INSTITUCION, TIPOS_PERIODO
+from app.modules.institutions.models import (
+    MONEDAS,
+    TIPOS_INSTITUCION,
+    TIPOS_PERIODO,
+)
 
 
 # ── Institución ───────────────────────────────────────────────────
@@ -104,3 +108,40 @@ class GradingScaleRead(BaseModel):
 
 class Message(BaseModel):
     detail: str
+
+
+# ── Configuración institucional (Fase H) ─────────────────────────
+class InstitutionConfigUpdate(BaseModel):
+    nota_min: float = Field(ge=0, le=100)
+    nota_max: float = Field(gt=0)
+    nota_aprobatoria: float = Field(ge=0)
+    tipo_periodo: str
+    moneda: str
+
+    @model_validator(mode="after")
+    def validar(self):
+        if self.moneda not in MONEDAS:
+            raise ValueError(
+                f"Moneda inválida. Use: {', '.join(MONEDAS)}"
+            )
+        if self.nota_min >= self.nota_max:
+            raise ValueError("nota_min debe ser menor que nota_max")
+        if self.nota_aprobatoria > self.nota_max:
+            raise ValueError(
+                "La nota aprobatoria no puede superar la nota máxima"
+            )
+        return self
+
+
+class InstitutionConfigRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    institution_id: int
+    nota_min: float
+    nota_max: float
+    nota_aprobatoria: float
+    tipo_periodo: str
+    moneda: str
+    created_at: datetime
+    updated_at: datetime

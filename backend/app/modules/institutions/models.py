@@ -7,13 +7,14 @@ Este módulo permite adaptar el sistema a cualquier institución:
 """
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, String, func
+from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 
 TIPOS_INSTITUCION = ("universidad", "colegio")
 TIPOS_PERIODO = ("semestre", "cuatrimestre", "trimestre", "bimestre", "anio")
+MONEDAS = ("PEN", "USD", "EUR", "COP", "MXN")
 
 
 class Institution(Base):
@@ -84,3 +85,35 @@ class GradingScale(Base):
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<GradingScale {self.name} (0-{self.max_value})>"
+
+
+class InstitutionConfig(Base):
+    """Configuración institucional (`configuracion_institucion`, Fase H).
+
+    Absorbe los valores de la escala de notas activa (nota_min/max) y agrega
+    la nota aprobatoria, el tipo de período y la moneda.
+    """
+    __tablename__ = "configuracion_institucion"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    institution_id: Mapped[int] = mapped_column(
+        ForeignKey("institutions.id", ondelete="CASCADE"), index=True
+    )
+    nota_min: Mapped[float] = mapped_column(Float, default=0)
+    nota_max: Mapped[float] = mapped_column(Float, default=20)
+    nota_aprobatoria: Mapped[float] = mapped_column(Float, default=10.5)
+    tipo_periodo: Mapped[str] = mapped_column(String(20), default="semestre")
+    moneda: Mapped[str] = mapped_column(String(10), default="PEN")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint("institution_id", name="uq_config_institution"),
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<InstitutionConfig notas {self.nota_min}-{self.nota_max} aprob={self.nota_aprobatoria}>"

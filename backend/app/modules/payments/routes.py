@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
+from app.modules.audit.services import registrar_auditoria
 from app.modules.auth.models import User
 from app.modules.institutions.models import AcademicPeriod, Institution
 from app.modules.payments.models import (
@@ -26,8 +27,11 @@ from app.modules.payments.models import (
     PaymentRecord,
     PaymentRecordDetail,
     Receivable,
+    Scholarship,
+    StudentBenefit,
 )
 from app.modules.payments.schemas import (
+    BenefitCreate,
     Message,
     PaymentConceptCreate,
     PaymentConceptRead,
@@ -36,8 +40,10 @@ from app.modules.payments.schemas import (
     PaymentOut,
     PaymentPay,
     PaymentRecordOut,
+    ScholarshipCreate,
+    ScholarshipRead,
 )
-from app.modules.students.models import Enrollment
+from app.modules.students.models import Enrollment, Student
 
 router = APIRouter(prefix="/payments", tags=["Pagos y cobros"])
 
@@ -119,6 +125,41 @@ def _to_out(db: Session, cuenta: Receivable) -> PaymentOut:
         and cuenta.due_date < date.today()
     )
     return out
+
+
+def _calcular_descuento_cuenta(
+    db: Session, enrollment_id: int, monto: float
+) -> tuple[float, float, list[str]]:
+    """Descuento por beneficios activos (`fn_calcular_descuento_cuenta`).
+
+    Suma becas PORCENTAJE (valor + descuento adicional) y MONTO (fijo).
+    Devuelve (monto_final, descuento, becas_aplicadas).
+    """
+    beneficios = db.execute(
+        select(StudentBenefit, Scholarship)
+        .join(Scholarship, Scholarship.id == StudentBenefit.beca_id)
+        .where(
+            StudentBenefit.enrollment_id == enrollment_id,
+            StudentBenefit.aplicado.is_(True),
+            Scholarship.is_active.is_(True),
+        )
+    ).all()
+    pct = 0.0
+    fijo = 0.0
+    aplicadas: list[str] = []
+    for beneficio, beca in beneficios:
+        if beca.tipo == "PORCENTAJE":
+            pct += beca.valor + (beneficio.descuento or 0)
+            aplicadas.append(f"{beca.name} ({pct:.0f}%)")
+        else:
+            fijo += beca.valor
+            aplicadas.append(f"{beca.name} ({beca.valor:.2f})")
+    if not beneficios:
+        return monto, 0.0, aplicadas
+    pct = min(pct, 100)
+    descuento = round(monto * (pct / 100) + fijo, 2)
+    final = round(max(monto - descuento, 0), 2)
+    return final, descuento, aplicadas
 
 
 # ── Conceptos de pago ─────────────────────────────────────────────
@@ -224,7 +265,7 @@ def list_payments(
 def create_payment(
     data: PaymentCreate,
     db: Session = Depends(get_db),
-    _admin: User = Depends(admin_only),
+    admin: User = Depends(admin_only),
 ):
     institution = _get_institution(db)
     enrollment = db.get(Enrollment, data.enrollment_id)
@@ -247,17 +288,37 @@ def create_payment(
             "Ese estudiante ya tiene un cobro de este concepto en el período",
         )
 
+    monto_final, descuento, becas = _calcular_descuento_cuenta(
+        db, data.enrollment_id, data.amount
+    )
     cuenta = Receivable(
         institution_id=institution.id,
         enrollment_id=data.enrollment_id,
         period_id=data.period_id,
         concept_id=data.concept_id,
-        monto_original=data.amount,
-        saldo=data.amount,
+        monto_original=monto_final,
+        saldo=monto_final,
         due_date=data.due_date,
         estado="pendiente",
     )
     db.add(cuenta)
+    db.flush()
+    registrar_auditoria(
+        db,
+        user=admin,
+        tabla="cuentas_por_cobrar",
+        operacion="INSERT",
+        registro_id=cuenta.id,
+        detalle={
+            "enrollment_id": data.enrollment_id,
+            "concept_id": data.concept_id,
+            "monto_bruto": data.amount,
+            "monto_final": monto_final,
+            "descuento": descuento,
+            "becas": becas,
+        },
+        institution_id=institution.id,
+    )
     db.commit()
     db.refresh(cuenta)
     return _to_out(db, cuenta)
@@ -271,9 +332,13 @@ def create_payment(
 def generate_payments(
     data: PaymentGenerate,
     db: Session = Depends(get_db),
-    _admin: User = Depends(admin_only),
+    admin: User = Depends(admin_only),
 ):
-    """Genera cuentas por cobrar en masa para los matriculados activos."""
+    """Genera cuentas por cobrar en masa para los matriculados activos.
+
+    (Fase H) Aplica el descuento por beca al emitir cada cuenta
+    (`fn_calcular_descuento_cuenta`).
+    """
     institution = _get_institution(db)
     concept = _concept_or_404(db, data.concept_id)
     if db.get(AcademicPeriod, data.period_id) is None:
@@ -289,6 +354,7 @@ def generate_payments(
 
     created: list[Receivable] = []
     skipped = 0
+    descuentos: list[dict] = []
     for enrollment in enrollments:
         exists = db.scalar(
             select(Receivable.id).where(
@@ -300,19 +366,47 @@ def generate_payments(
         if exists:
             skipped += 1
             continue
+        monto_final, descuento, becas = _calcular_descuento_cuenta(
+            db, enrollment.id, amount
+        )
         cuenta = Receivable(
             institution_id=institution.id,
             enrollment_id=enrollment.id,
             period_id=data.period_id,
             concept_id=data.concept_id,
-            monto_original=amount,
-            saldo=amount,
+            monto_original=monto_final,
+            saldo=monto_final,
             due_date=data.due_date,
             estado="pendiente",
         )
         db.add(cuenta)
+        db.flush()
         created.append(cuenta)
+        if descuento > 0:
+            descuentos.append(
+                {
+                    "enrollment_id": enrollment.id,
+                    "monto_bruto": amount,
+                    "monto_final": monto_final,
+                    "descuento": descuento,
+                    "becas": becas,
+                }
+            )
 
+    registrar_auditoria(
+        db,
+        user=admin,
+        tabla="cuentas_por_cobrar",
+        operacion="INSERT",
+        detalle={
+            "period_id": data.period_id,
+            "concept_id": data.concept_id,
+            "creadas": len(created),
+            "omitidas": skipped,
+            "con_descuento": descuentos,
+        },
+        institution_id=institution.id,
+    )
     db.commit()
     for c in created:
         db.refresh(c)
@@ -328,7 +422,7 @@ def pay_payment(
     payment_id: int,
     data: PaymentPay,
     db: Session = Depends(get_db),
-    _admin: User = Depends(admin_only),
+    admin: User = Depends(admin_only),
 ):
     """Registra un abono creando `pagos` + `pago_detalles` (fn_aplicar_pago_cuenta)."""
     cuenta = db.scalar(
@@ -364,6 +458,22 @@ def pay_payment(
     )
     cuenta.saldo = round(cuenta.saldo - data.amount, 2)
     _recalcular_estado(cuenta)
+    registrar_auditoria(
+        db,
+        user=admin,
+        tabla="pagos",
+        operacion="INSERT",
+        registro_id=pago.id,
+        detalle={
+            "cuenta_id": cuenta.id,
+            "enrollment_id": cuenta.enrollment_id,
+            "monto": round(data.amount, 2),
+            "medio": data.method,
+            "numero_operacion": data.reference,
+            "saldo_restante": round(cuenta.saldo, 2),
+        },
+        institution_id=cuenta.institution_id,
+    )
     db.commit()
     db.refresh(cuenta)
     return _to_out(db, cuenta)
@@ -464,3 +574,251 @@ def list_payment_records(
             }
         )
     return result
+
+
+# ── Becas y beneficios (Fase H) ───────────────────────────────────
+@router.get("/scholarships", response_model=list[ScholarshipRead])
+def list_scholarships(
+    db: Session = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
+    return db.scalars(select(Scholarship).order_by(Scholarship.id)).all()
+
+
+@router.post(
+    "/scholarships",
+    response_model=ScholarshipRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_scholarship(
+    data: ScholarshipCreate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(admin_only),
+):
+    institution = _get_institution(db)
+    beca = Scholarship(institution_id=institution.id, **data.model_dump())
+    db.add(beca)
+    db.flush()
+    registrar_auditoria(
+        db,
+        user=admin,
+        tabla="becas_convenios",
+        operacion="INSERT",
+        registro_id=beca.id,
+        detalle={"name": beca.name, "tipo": beca.tipo, "valor": beca.valor},
+        institution_id=institution.id,
+    )
+    db.commit()
+    db.refresh(beca)
+    return beca
+
+
+@router.put("/scholarships/{scholarship_id}", response_model=ScholarshipRead)
+def update_scholarship(
+    scholarship_id: int,
+    data: ScholarshipCreate,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(admin_only),
+):
+    beca = db.get(Scholarship, scholarship_id)
+    if beca is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Convenio de beca no encontrado"
+        )
+    for field, value in data.model_dump().items():
+        setattr(beca, field, value)
+    db.commit()
+    db.refresh(beca)
+    return beca
+
+
+@router.delete("/scholarships/{scholarship_id}", response_model=Message)
+def delete_scholarship(
+    scholarship_id: int,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(admin_only),
+):
+    beca = db.get(Scholarship, scholarship_id)
+    if beca is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Convenio de beca no encontrado"
+        )
+    if db.scalar(
+        select(StudentBenefit.id).where(
+            StudentBenefit.beca_id == scholarship_id
+        ).limit(1)
+    ):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "La beca está asignada a estudiantes; desactívela en su lugar",
+        )
+    db.delete(beca)
+    db.commit()
+    return Message(detail="Convenio de beca eliminado")
+
+
+@router.get("/benefits", response_model=list[dict])
+def list_benefits(
+    student_id: int | None = None,
+    period_id: int | None = None,
+    db: Session = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
+    """Beneficios asignados con nombres de beca y estudiante."""
+    rows = db.execute(
+        select(StudentBenefit, Scholarship, Enrollment, Student)
+        .join(Scholarship, Scholarship.id == StudentBenefit.beca_id)
+        .join(Enrollment, Enrollment.id == StudentBenefit.enrollment_id)
+        .join(Student, Student.id == StudentBenefit.student_id)
+        .order_by(StudentBenefit.id)
+    ).all()
+    result = []
+    for b, beca, _e, student in rows:
+        if student_id and b.student_id != student_id:
+            continue
+        if period_id and _e.period_id != period_id:
+            continue
+        result.append(
+            {
+                "id": b.id,
+                "student_id": b.student_id,
+                "estudiante": f"{student.last_name}, {student.first_name}",
+                "enrollment_id": b.enrollment_id,
+                "period_id": _e.period_id,
+                "beca_id": b.beca_id,
+                "beca": beca.name,
+                "beca_tipo": beca.tipo,
+                "beca_valor": beca.valor,
+                "descuento": b.descuento,
+                "aplicado": b.aplicado,
+                "created_at": b.created_at,
+            }
+        )
+    return result
+
+
+@router.post(
+    "/benefits",
+    response_model=dict,
+    status_code=status.HTTP_201_CREATED,
+)
+def assign_benefit(
+    data: BenefitCreate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(admin_only),
+):
+    """Asigna una beca a un estudiante para el período (resuelve la matrícula)."""
+    institution = _get_institution(db)
+    student = db.get(Student, data.student_id)
+    if student is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Estudiante no encontrado")
+    beca = db.get(Scholarship, data.beca_id)
+    if beca is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Convenio de beca no encontrado")
+    enrollment = db.scalar(
+        select(Enrollment).where(
+            Enrollment.student_id == data.student_id,
+            Enrollment.period_id == data.period_id,
+        )
+    )
+    if enrollment is None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "El estudiante no tiene matrícula en el período indicado",
+        )
+    exists = db.scalar(
+        select(StudentBenefit.id).where(
+            StudentBenefit.enrollment_id == enrollment.id,
+            StudentBenefit.beca_id == data.beca_id,
+        )
+    )
+    if exists:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Ese estudiante ya tiene esta beca asignada en el período",
+        )
+    beneficio = StudentBenefit(
+        institution_id=institution.id,
+        student_id=data.student_id,
+        enrollment_id=enrollment.id,
+        beca_id=data.beca_id,
+        descuento=data.descuento,
+        aplicado=data.aplicado,
+    )
+    db.add(beneficio)
+    db.flush()
+    registrar_auditoria(
+        db,
+        user=admin,
+        tabla="estudiante_beneficios",
+        operacion="INSERT",
+        registro_id=beneficio.id,
+        detalle={
+            "student_id": data.student_id,
+            "enrollment_id": enrollment.id,
+            "beca_id": data.beca_id,
+            "descuento": data.descuento,
+        },
+        institution_id=institution.id,
+    )
+    db.commit()
+    db.refresh(beneficio)
+    return {
+        "id": beneficio.id,
+        "student_id": beneficio.student_id,
+        "estudiante": f"{student.last_name}, {student.first_name}",
+        "enrollment_id": beneficio.enrollment_id,
+        "period_id": enrollment.period_id,
+        "beca_id": beneficio.beca_id,
+        "beca": beca.name,
+        "beca_tipo": beca.tipo,
+        "beca_valor": beca.valor,
+        "descuento": beneficio.descuento,
+        "aplicado": beneficio.aplicado,
+        "created_at": beneficio.created_at,
+    }
+
+
+@router.post("/benefits/{benefit_id}/toggle", response_model=dict)
+def toggle_benefit(
+    benefit_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(admin_only),
+):
+    """Activa/desactiva la aplicación del beneficio (aplicado)."""
+    beneficio = db.get(StudentBenefit, benefit_id)
+    if beneficio is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Beneficio no encontrado"
+        )
+    beneficio.aplicado = not beneficio.aplicado
+    registrar_auditoria(
+        db,
+        user=admin,
+        tabla="estudiante_beneficios",
+        operacion="UPDATE",
+        registro_id=beneficio.id,
+        detalle={"aplicado": beneficio.aplicado},
+        institution_id=beneficio.institution_id,
+    )
+    db.commit()
+    db.refresh(beneficio)
+    return {
+        "id": beneficio.id,
+        "aplicado": beneficio.aplicado,
+        "enrollment_id": beneficio.enrollment_id,
+    }
+
+
+@router.delete("/benefits/{benefit_id}", response_model=Message)
+def delete_benefit(
+    benefit_id: int,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(admin_only),
+):
+    beneficio = db.get(StudentBenefit, benefit_id)
+    if beneficio is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Beneficio no encontrado")
+    db.delete(beneficio)
+    db.commit()
+    return Message(detail="Beneficio eliminado")

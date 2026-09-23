@@ -29,6 +29,7 @@ ESTADOS_PAGO = ("pendiente", "pagado", "parcial", "anulado")
 ESTADOS_CUENTA = ESTADOS_PAGO
 ESTADOS_PAGO_RECORD = ("realizado", "anulado")
 METODOS_PAGO = ("efectivo", "transferencia", "tarjeta", "deposito", "otros")
+TIPOS_BECA = ("PORCENTAJE", "MONTO")
 
 
 class PaymentConcept(Base):
@@ -187,3 +188,67 @@ class PaymentRecordDetail(Base):
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<PaymentRecordDetail pago={self.pago_id} cuenta={self.cuenta_id} abono={self.monto_abono}>"
+
+
+class Scholarship(Base):
+    """Convenio de beca (`becas_convenios`, Fase H).
+
+    `tipo`: PORCENTAJE (descuento % sobre el monto) o MONTO (descuento fijo).
+    """
+    __tablename__ = "becas_convenios"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    institution_id: Mapped[int] = mapped_column(
+        ForeignKey("institutions.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(120))
+    # PORCENTAJE | MONTO
+    tipo: Mapped[str] = mapped_column(String(20), default="PORCENTAJE", index=True)
+    valor: Mapped[float] = mapped_column(Float, default=0)
+    vigencia_fin: Mapped[date | None] = mapped_column(Date)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<Scholarship {self.name} ({self.tipo} {self.valor})>"
+
+
+class StudentBenefit(Base):
+    """Beca asignada a un estudiante por período (`estudiante_beneficios`, Fase H).
+
+    Se vincula a la matrícula (`enrollment_id`) por ser la unidad estudiante +
+    período, conservando `student_id` como en la propuesta de tesis. `descuento`
+    es un porcentaje adicional si aplica.
+    """
+    __tablename__ = "estudiante_beneficios"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    institution_id: Mapped[int] = mapped_column(
+        ForeignKey("institutions.id", ondelete="CASCADE"), index=True
+    )
+    student_id: Mapped[int] = mapped_column(
+        ForeignKey("students.id", ondelete="CASCADE"), index=True
+    )
+    enrollment_id: Mapped[int] = mapped_column(
+        ForeignKey("enrollments.id", ondelete="CASCADE"), index=True
+    )
+    beca_id: Mapped[int] = mapped_column(
+        ForeignKey("becas_convenios.id", ondelete="RESTRICT"), index=True
+    )
+    # % adicional si aplica (además del valor de la beca)
+    descuento: Mapped[float] = mapped_column(Float, default=0)
+    aplicado: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "enrollment_id", "beca_id", name="uq_beneficio_enrollment_beca"
+        ),
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover
+        return f"<StudentBenefit enr={self.enrollment_id} beca={self.beca_id}>"

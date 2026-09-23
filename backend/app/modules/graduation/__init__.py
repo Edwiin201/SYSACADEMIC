@@ -1,0 +1,1 @@
+"""Módulo Egreso (Fase H): expedientes de egreso en `expedientes_egreso`."""

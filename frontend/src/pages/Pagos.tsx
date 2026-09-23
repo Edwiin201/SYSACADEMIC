@@ -58,7 +58,12 @@ interface PaymentRecord {
   abonos: PaymentRecordDetail[]
 }
 
-type Tab = 'cobros' | 'conceptos' | 'registros'
+type Tab = 'cobros' | 'conceptos' | 'registros' | 'becas'
+
+const TIPOS_BECA_LABEL: Record<string, string> = {
+  PORCENTAJE: 'Porcentaje (%)',
+  MONTO: 'Monto fijo ($)',
+}
 
 export default function Pagos() {
   const { user } = useAuth()
@@ -83,11 +88,15 @@ export default function Pagos() {
         <button className={tab === 'registros' ? 'active' : ''} onClick={() => setTab('registros')}>
           🧾 Historial de operaciones
         </button>
+        <button className={tab === 'becas' ? 'active' : ''} onClick={() => setTab('becas')}>
+          🎓 Becas y convenios
+        </button>
       </div>
 
       {tab === 'cobros' && <CobrosTab isAdmin={isAdmin} />}
       {tab === 'conceptos' && <ConceptosTab isAdmin={isAdmin} />}
       {tab === 'registros' && <RegistrosTab />}
+      {tab === 'becas' && <BecasTab isAdmin={isAdmin} />}
     </div>
   )
 }
@@ -617,6 +626,284 @@ function RegistrosTab() {
                     <span className="badge badge-danger">Anulado</span>
                   )}
                 </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  )
+}
+
+/* ── Becas y convenios (Fase H) ────────────────────────────────── */
+interface Scholarship {
+  id: number
+  institution_id: number
+  name: string
+  tipo: string
+  valor: number
+  vigencia_fin: string | null
+  is_active: boolean
+}
+
+interface Benefit {
+  id: number
+  student_id: number
+  estudiante: string
+  enrollment_id: number
+  period_id: number
+  beca_id: number
+  beca: string
+  beca_tipo: string
+  beca_valor: number
+  descuento: number
+  aplicado: boolean
+}
+
+function BecasTab({ isAdmin }: { isAdmin: boolean }) {
+  const [becas, setBecas] = useState<Scholarship[]>([])
+  const [benefits, setBenefits] = useState<Benefit[]>([])
+  const [students, setStudents] = useState<Student[]>([])
+  const [periods, setPeriods] = useState<Period[]>([])
+
+  const [becaForm, setBecaForm] = useState({
+    name: '',
+    tipo: 'PORCENTAJE',
+    valor: '',
+    vigencia_fin: '',
+    is_active: true,
+  })
+  const [assignForm, setAssignForm] = useState({
+    student_id: '',
+    period_id: '',
+    beca_id: '',
+    descuento: '',
+    aplicado: true,
+  })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+
+  function loadBecas() {
+    api.get<Scholarship[]>('/payments/scholarships').then((res) => setBecas(res.data))
+  }
+  function loadBenefits() {
+    api.get<Benefit[]>('/payments/benefits').then((res) => setBenefits(res.data))
+  }
+  useEffect(() => {
+    loadBecas()
+    loadBenefits()
+    api.get<Student[]>('/students').then((res) => setStudents(res.data))
+    api.get<Period[]>('/academic-periods').then((res) => {
+      setPeriods(res.data)
+      const active = res.data.find((p) => p.is_active) ?? res.data[0]
+      setAssignForm((f) => ({ ...f, period_id: active ? String(active.id) : '' }))
+    })
+  }, [])
+
+  async function handleBeca(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true); setError(''); setMessage('')
+    try {
+      await api.post('/payments/scholarships', {
+        name: becaForm.name,
+        tipo: becaForm.tipo,
+        valor: Number(becaForm.valor),
+        vigencia_fin: becaForm.vigencia_fin || null,
+        is_active: becaForm.is_active,
+      })
+      setMessage('Beca registrada. Se aplicará al emitir nuevas cuentas.')
+      setBecaForm({ name: '', tipo: 'PORCENTAJE', valor: '', vigencia_fin: '', is_active: true })
+      loadBecas()
+    } catch (err: unknown) {
+      const ex = err as { response?: { data?: { detail?: string } } }
+      setError(ex.response?.data?.detail ?? 'Error al registrar la beca')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleAssign(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true); setError(''); setMessage('')
+    try {
+      await api.post('/payments/benefits', {
+        student_id: Number(assignForm.student_id),
+        period_id: Number(assignForm.period_id),
+        beca_id: Number(assignForm.beca_id),
+        descuento: Number(assignForm.descuento) || 0,
+        aplicado: assignForm.aplicado,
+      })
+      setMessage('Beca asignada al estudiante para el período.')
+      setAssignForm((f) => ({ ...f, student_id: '', beca_id: '' }))
+      loadBenefits()
+    } catch (err: unknown) {
+      const ex = err as { response?: { data?: { detail?: string } } }
+      setError(ex.response?.data?.detail ?? 'Error al asignar la beca')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function toggle(b: Benefit) {
+    await api.post(`/payments/benefits/${b.id}/toggle`)
+    loadBenefits()
+  }
+  async function removeBenefit(id: number) {
+    if (!confirm('¿Eliminar el beneficio?')) return
+    await api.delete(`/payments/benefits/${id}`)
+    loadBenefits()
+  }
+  async function removeBeca(id: number) {
+    if (!confirm('¿Eliminar el convenio de beca?')) return
+    await api.delete(`/payments/scholarships/${id}`)
+    loadBecas()
+  }
+
+  return (
+    <div className="panel">
+      {isAdmin && (
+        <>
+          <form onSubmit={handleBeca} className="form-grid card">
+            <h2 className="full">Nuevo convenio de beca</h2>
+            <label>
+              Nombre *
+              <input placeholder="Ej.: Beca excelencia 50%" value={becaForm.name} onChange={(e) => setBecaForm({ ...becaForm, name: e.target.value })} required />
+            </label>
+            <label>
+              Tipo *
+              <select value={becaForm.tipo} onChange={(e) => setBecaForm({ ...becaForm, tipo: e.target.value })}>
+                {Object.entries(TIPOS_BECA_LABEL).map(([k, v]) => (
+                  <option key={k} value={k}>{v}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Valor *
+              <input
+                type="number" step="0.01" min="0" value={becaForm.valor}
+                onChange={(e) => setBecaForm({ ...becaForm, valor: e.target.value })} required
+              />
+            </label>
+            <label>
+              Vigencia hasta
+              <input type="date" value={becaForm.vigencia_fin} onChange={(e) => setBecaForm({ ...becaForm, vigencia_fin: e.target.value })} />
+            </label>
+            <label className="check full">
+              <input type="checkbox" checked={becaForm.is_active} onChange={(e) => setBecaForm({ ...becaForm, is_active: e.target.checked })} />
+              Beca activa
+            </label>
+            <button className="btn btn-primary full" disabled={busy}>{busy ? 'Guardando…' : 'Registrar beca'}</button>
+          </form>
+
+          <form onSubmit={handleAssign} className="form-grid card">
+            <h2 className="full">Asignar beca a un estudiante (por período)</h2>
+            <label>
+              Estudiante *
+              <select value={assignForm.student_id} onChange={(e) => setAssignForm({ ...assignForm, student_id: e.target.value })} required>
+                <option value="">Seleccionar…</option>
+                {students.map((s) => (
+                  <option key={s.id} value={s.id}>{s.last_name}, {s.first_name}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Período *
+              <select value={assignForm.period_id} onChange={(e) => setAssignForm({ ...assignForm, period_id: e.target.value })}>
+                {periods.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Beca *
+              <select value={assignForm.beca_id} onChange={(e) => setAssignForm({ ...assignForm, beca_id: e.target.value })} required>
+                <option value="">Seleccionar…</option>
+                {becas.map((b) => (
+                  <option key={b.id} value={b.id}>{b.name} ({TIPOS_BECA_LABEL[b.tipo]} {b.valor})</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              % adicional
+              <input type="number" step="0.01" min="0" max="100" value={assignForm.descuento} onChange={(e) => setAssignForm({ ...assignForm, descuento: e.target.value })} />
+            </label>
+            <label className="check full">
+              <input type="checkbox" checked={assignForm.aplicado} onChange={(e) => setAssignForm({ ...assignForm, aplicado: e.target.checked })} />
+              Aplicar descuento al emitir cuentas
+            </label>
+            {error && <p className="error full">{error}</p>}
+            {message && <p className="ok full">{message}</p>}
+            <button className="btn btn-primary full" disabled={busy}>{busy ? 'Asignando…' : 'Asignar beca'}</button>
+          </form>
+        </>
+      )}
+
+      <h3>Beneficios asignados</h3>
+      {benefits.length === 0 ? (
+        <p className="muted">Aún no se han asignado becas.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Estudiante</th>
+              <th>Beca</th>
+              <th>Período</th>
+              <th>Descuento</th>
+              <th>Estado</th>
+              {isAdmin && <th></th>}
+            </tr>
+          </thead>
+          <tbody>
+            {benefits.map((b) => (
+              <tr key={b.id}>
+                <td>{b.estudiante}</td>
+                <td>{b.beca} {b.beca_tipo === 'PORCENTAJE' ? b.beca_valor + '%' : '$' + b.beca_valor.toFixed(2)}</td>
+                <td>{periods.find((p) => p.id === b.period_id)?.name ?? `#${b.period_id}`}</td>
+                <td>{b.descuento > 0 ? `${b.descuento}% adicional` : '—'}</td>
+                <td>{b.aplicado ? <span className="badge">Aplicando</span> : 'Pausado'}</td>
+                {isAdmin && (
+                  <td>
+                    <button className="btn btn-small" onClick={() => toggle(b)}>
+                      {b.aplicado ? 'Pausar' : 'Aplicar'}
+                    </button>{' '}
+                    <button className="btn btn-ghost small-btn" onClick={() => removeBenefit(b.id)}>✕</button>
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <h3>Convenios de beca</h3>
+      {becas.length === 0 ? (
+        <p className="muted">Aún no hay convenios de beca.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Nombre</th>
+              <th>Tipo</th>
+              <th>Valor</th>
+              <th>Vigencia</th>
+              <th>Estado</th>
+              {isAdmin && <th></th>}
+            </tr>
+          </thead>
+          <tbody>
+            {becas.map((b) => (
+              <tr key={b.id}>
+                <td>{b.name}</td>
+                <td>{TIPOS_BECA_LABEL[b.tipo] ?? b.tipo}</td>
+                <td>{b.valor.toFixed(2)}</td>
+                <td>{b.vigencia_fin ?? '—'}</td>
+                <td>{b.is_active ? <span className="badge">Activa</span> : 'Inactiva'}</td>
+                {isAdmin && (
+                  <td>
+                    <button className="btn btn-ghost small-btn" onClick={() => removeBeca(b.id)}>Eliminar</button>
+                  </td>
+                )}
               </tr>
             ))}
           </tbody>

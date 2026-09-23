@@ -288,22 +288,51 @@ sobrepago y eliminación de cobro con pagos → 409.
 
 ---
 
-### Fase H — Becas, egreso, configuración y auditoría
-**BD:** tablas nuevas `becas_convenios`, `estudiante_beneficios`, `expedientes_egreso`,
-`auditoria`, `configuracion_institucion`.
+### Fase H — Becas, egreso, configuración y auditoría ✅
+**BD:** tablas nuevas `becas_convenios` (Scholarship), `estudiante_beneficios`
+(StudentBenefit), `expedientes_egreso` (GraduationRecord), `auditoria` (AuditLog)
+y `configuracion_institucion` (InstitutionConfig). Las cinco se crean vía
+`create_all`; la configuración se siembra al arranque (`ensure_institution_config`)
+absorbiendo la escala de notas (nota_min=0, nota_max, nota_aprobatoria=min_pass).
 
-**Backend:** aplica descuento automático (porcentaje o monto fijo) al emitir la cuenta
-(equivalente a `fn_calcular_descuento_cuenta`); el expediente de egreso calcula
-créditos obtenidos y promedio ponderado desde `notas` y el plan (equivalente a
-`fn_promedio_estudiante` + créditos exigidos). `configuracion_institucion` absorbe los
-valores de la `grading_scales` activa (nota_min/max). Se registra auditoría en las
-acciones críticas (update de nota, egreso, pagos).
+**Backend:**
+- **Módulo finanzas (payments):** `Scholarship` con tipo `PORCENTAJE|MONTO`;
+  `StudentBenefit` por matrícula (estudiante + período) con `descuento` adicional
+  y `aplicado`. `_calcular_descuento_cuenta` es el equivalente de
+  `fn_calcular_descuento_cuenta`: suma % (valor + adicional) y montos fijos,
+  tope 100%, y se aplica en `POST /payments` y `POST /payments/generate`
+  (el `monto_original` de la cuenta queda con el descuento, como en el SQL de la
+  tesis — la cuenta no guarda columna de descuento). Endpoints nuevos:
+  `/payments/scholarships` (CRUD + DELETE con 409 si hay beneficios),
+  `/payments/benefits` (asignar por estudiante+período, listar, `toggle aplicado`,
+  eliminar).
+- **Módulo egreso (nuevo `/graduations`):** `calcular_egreso` usa `calcular_promedio`
+  (por materia) y los créditos de `enrollment_courses`; promedio final ponderado por
+  créditos, `creditos_aprobados` = sumatoria de materias con promedio ≥ nota
+  aprobatoria (desde `configuracion_institucion`, fallback escala → 10.5).
+  `POST /graduations` registra el expediente (upsert por matrícula), marca la
+  matrícula como `egresado` si el tipo es EGRESO, y devuelve el desglose por curso.
+- **Módulo auditoría (nuevo `/audit`):** `registrar_auditoria` se cablea en:
+  update de notas (`POST /grades/evaluations/{id}/notas`), emisión de cuentas
+  (`cuentas_por_cobrar`), pagos (`pagos`), asignación/creación de becas y egreso.
+  `GET /audit` filtra por tabla/operación (admin).
+- **Configuración:** `GET/PUT /institutions/config` (`nota_min/max`,
+  `nota_aprobatoria`, `tipo_periodo`, `moneda`).
 
-**Frontend:** pestañas "Becas y convenios" y "Expedientes/egreso" (admin); asignar
-beca a estudiante por período.
+**Frontend:** pestaña "🎓 Becas y convenios" en Pagos (registrar beca, asignar a
+estudiante por período, pausar/aplicar); pestaña "🎓 Exp. egreso" en Estudiantes
+(formulario + informe con promedio, créditos y desglose por curso); "⚙️ Configuración"
+y "🛡️ Auditoría" en Instituciones (admin).
 
-**Verificación:** emitir una cuenta con beca 50% → descuento y saldo correctos;
-informe de egreso muestra créditos y promedio.
+**Verificación (end-to-end):**
+- Beca 50% asignada a María (per. 2026-I) → emitir cuenta 350 → `monto_original` 175,
+  saldo 175; pagar 100 → saldo 75 PARCIAL (auditoría registra el descuento y el abono).
+- Egreso de la matrícula de María: promedio ponderado 10.3, créditos aprobados 6/10,
+  matrícula marcada egresada, desglose Programación I 8.5 (no aprob.) / Prog. II 11.5
+  (aprob.).
+- Docente (prof.juan) registra nota Final → auditoría `UPDATE notas` con su usuario.
+- `configuracion_institucion` con nota_max 20 y nota_aprobatoria 10.5 (absorbida de
+  la escala).
 
 ---
 

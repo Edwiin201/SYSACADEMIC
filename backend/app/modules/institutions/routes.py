@@ -15,12 +15,15 @@ from app.modules.institutions.models import (
     AcademicPeriod,
     GradingScale,
     Institution,
+    InstitutionConfig,
 )
 from app.modules.institutions.schemas import (
     AcademicPeriodCreate,
     AcademicPeriodRead,
     GradingScaleCreate,
     GradingScaleRead,
+    InstitutionConfigRead,
+    InstitutionConfigUpdate,
     InstitutionCreate,
     InstitutionRead,
     InstitutionUpdate,
@@ -222,3 +225,38 @@ def delete_scale(
     db.delete(scale)
     db.commit()
     return Message(detail="Escala de notas eliminada")
+
+
+# ── Configuración institucional (Fase H) ──────────────────────────
+def _get_config_or_404(db: Session) -> InstitutionConfig:
+    config = db.scalar(select(InstitutionConfig).order_by(InstitutionConfig.id).limit(1))
+    if config is None:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            "Configuración no creada aún. Reinicia el backend o crea la "
+            "institución y la escala de notas.",
+        )
+    return config
+
+
+@router.get("/institutions/config", response_model=InstitutionConfigRead)
+def get_institution_config(
+    db: Session = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
+    """Configuración institucional (notas, moneda, tipo de período)."""
+    return _get_config_or_404(db)
+
+
+@router.put("/institutions/config", response_model=InstitutionConfigRead)
+def update_institution_config(
+    data: InstitutionConfigUpdate,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(admin_only),
+):
+    config = _get_config_or_404(db)
+    for field, value in data.model_dump().items():
+        setattr(config, field, value)
+    db.commit()
+    db.refresh(config)
+    return config

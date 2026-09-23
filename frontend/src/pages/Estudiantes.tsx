@@ -73,10 +73,38 @@ interface WaitlistEntry {
   requested_at: string
 }
 
-type Tab = 'estudiantes' | 'matriculas' | 'apoderados' | 'espera'
+type Tab = 'estudiantes' | 'matriculas' | 'apoderados' | 'espera' | 'egresos'
 
 const ESTADOS = ['activo', 'retirado', 'egresado', 'suspendido']
 const TIPO_DOC = ['dni', 'carnet', 'pasaporte', 'otros']
+
+const TIPOS_EGRESO = [
+  { value: 'EGRESO', label: 'Egreso' },
+  { value: 'TRASLADO', label: 'Traslado' },
+  { value: 'RETIRO', label: 'Retiro' },
+]
+
+interface Graduation {
+  id: number
+  enrollment_id: number
+  estudiante: string | null
+  period_id: number | null
+  tipo: string
+  fecha: string
+  promedio_final: number | null
+  creditos_aprobados: number
+  motivo: string | null
+  creado_en?: string
+  creditos_totales?: number
+  detalle_cursos?: Array<{
+    subject_id: number
+    subject_name?: string
+    promedio: number | null
+    creditos: number
+    aprobado: boolean
+  }>
+  matricula_marcada_egresada?: boolean
+}
 
 export default function Estudiantes() {
   const { user } = useAuth()
@@ -104,12 +132,16 @@ export default function Estudiantes() {
         <button className={tab === 'espera' ? 'active' : ''} onClick={() => setTab('espera')}>
           ⏳ Lista de espera
         </button>
+        <button className={tab === 'egresos' ? 'active' : ''} onClick={() => setTab('egresos')}>
+          🎓 Exp. egreso
+        </button>
       </div>
 
       {tab === 'estudiantes' && <EstudiantesTab isAdmin={isAdmin} />}
       {tab === 'matriculas' && <MatriculasTab isAdmin={isAdmin} />}
       {tab === 'apoderados' && <ApoderadosTab isAdmin={isAdmin} />}
       {tab === 'espera' && <WaitlistTab isAdmin={isAdmin} />}
+      {tab === 'egresos' && <EgresoTab isAdmin={isAdmin} />}
     </div>
   )
 }
@@ -1047,6 +1079,206 @@ function WaitlistTab({ isAdmin }: { isAdmin: boolean }) {
                     </button>
                   </td>
                 )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  )
+}
+
+/* ── Expedientes de egreso (Fase H) ─────────────────────────────── */
+function todayISO() {
+  return new Date().toISOString().slice(0, 10)
+}
+
+function EgresoTab({ isAdmin }: { isAdmin: boolean }) {
+  const [graduations, setGraduations] = useState<Graduation[]>([])
+  const [students, setStudents] = useState<Student[]>([])
+  const [periods, setPeriods] = useState<Period[]>([])
+  const [subjects, setSubjects] = useState<Array<{ id: number; name: string }>>([])
+  const [form, setForm] = useState({
+    student_id: '',
+    period_id: '',
+    tipo: 'EGRESO',
+    fecha: todayISO(),
+    motivo: '',
+  })
+  const [result, setResult] = useState<Graduation | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+
+  function load() {
+    api.get<Graduation[]>('/graduations').then((res) => setGraduations(res.data))
+  }
+  useEffect(() => {
+    load()
+    api.get<Student[]>('/students').then((res) => setStudents(res.data))
+    api
+      .get<Array<{ id: number; name: string }>>('/academic/subjects')
+      .then((res) => setSubjects(res.data))
+    api.get<Period[]>('/academic-periods').then((res) => {
+      setPeriods(res.data)
+      const active = res.data.find((p) => p.is_active) ?? res.data[0]
+      setForm((f) => ({ ...f, period_id: active ? String(active.id) : '' }))
+    })
+  }, [])
+
+  const subjectName = (id: number) => subjects.find((s) => s.id === id)?.name ?? `Curso #${id}`
+  const periodName = (id: number | null) => periods.find((p) => p.id === id)?.name ?? '—'
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true); setError(''); setMessage(''); setResult(null)
+    try {
+      const enrs = await api.get<Enrollment[]>('/students/enrollments/list', {
+        params: { student_id: Number(form.student_id) },
+      })
+      const enr = enrs.data.find((en) => en.period_id === Number(form.period_id))
+      if (!enr) {
+        setError('El estudiante no tiene matrícula en el período seleccionado')
+        return
+      }
+      const out = await api.post('/graduations', {
+        enrollment_id: enr.id,
+        tipo: form.tipo,
+        fecha: form.fecha || todayISO(),
+        motivo: form.motivo || null,
+      })
+      setResult(out.data)
+      setMessage('Expediente registrado y promedio calculado.')
+      load()
+    } catch (err: unknown) {
+      const ex = err as { response?: { data?: { detail?: string } } }
+      setError(ex.response?.data?.detail ?? 'Error al registrar el egreso')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="panel">
+      {isAdmin && (
+        <form onSubmit={handleSubmit} className="form-grid card">
+          <h2 className="full">Registrar expediente de egreso</h2>
+          <label>
+            Estudiante *
+            <select value={form.student_id} onChange={(e) => setForm({ ...form, student_id: e.target.value })} required>
+              <option value="">Seleccionar…</option>
+              {students.map((s) => (
+                <option key={s.id} value={s.id}>{s.last_name}, {s.first_name}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Período *
+            <select value={form.period_id} onChange={(e) => setForm({ ...form, period_id: e.target.value })}>
+              {periods.map((p) => (
+                <option key={p.id} value={p.id}>{p.name}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Tipo *
+            <select value={form.tipo} onChange={(e) => setForm({ ...form, tipo: e.target.value })}>
+              {TIPOS_EGRESO.map((t) => (
+                <option key={t.value} value={t.value}>{t.label}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Fecha *
+            <input type="date" value={form.fecha} onChange={(e) => setForm({ ...form, fecha: e.target.value })} required />
+          </label>
+          <label className="full">
+            Motivo
+            <input value={form.motivo} onChange={(e) => setForm({ ...form, motivo: e.target.value })} />
+          </label>
+          {error && <p className="error full">{error}</p>}
+          {message && <p className="ok full">{message}</p>}
+          <button className="btn btn-primary full" disabled={busy}>
+            {busy ? 'Calculando…' : 'Calcular y registrar egreso'}
+          </button>
+        </form>
+      )}
+
+      {result && (
+        <div className="card">
+          <h3 className="full">📄 Informe de egreso — {result.estudiante}</h3>
+          <p className="muted full">Período {periodName(result.period_id)} · {result.fecha} · {result.tipo}</p>
+          <div className="row full">
+            <div className="stat">
+              <strong>{result.promedio_final ?? '—'}</strong>
+              <span>Promedio ponderado</span>
+            </div>
+            <div className="stat">
+              <strong>{result.creditos_aprobados}</strong>
+              <span>Créditos aprobados</span>
+            </div>
+            <div className="stat">
+              <strong>{result.creditos_totales ?? '—'}</strong>
+              <span>Créditos del plan</span>
+            </div>
+            <div className="stat">
+              <strong>{result.matricula_marcada_egresada ? 'Sí' : 'No'}</strong>
+              <span>Matrícula marcada egresada</span>
+            </div>
+          </div>
+          {result.detalle_cursos && result.detalle_cursos.length > 0 ? (
+            <table className="full">
+              <thead>
+                <tr>
+                  <th>Curso</th>
+                  <th>Promedio</th>
+                  <th>Créditos</th>
+                  <th>Estado</th>
+                </tr>
+              </thead>
+              <tbody>
+                {result.detalle_cursos.map((d) => (
+                  <tr key={d.subject_id}>
+                    <td>{subjectName(d.subject_id)}</td>
+                    <td>{d.promedio ?? '—'}</td>
+                    <td>{d.creditos}</td>
+                    <td>{d.aprobado ? <span className="badge">Aprobado</span> : 'No aprobado'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <p className="muted full">El estudiante no tiene cursos inscritos o notas registradas.</p>
+          )}
+        </div>
+      )}
+
+      <h3>Expedientes registrados</h3>
+      {graduations.length === 0 ? (
+        <p className="muted">Aún no hay expedientes de egreso.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Estudiante</th>
+              <th>Período</th>
+              <th>Tipo</th>
+              <th>Fecha</th>
+              <th>Promedio</th>
+              <th>Créditos aprob.</th>
+              <th>Motivo</th>
+            </tr>
+          </thead>
+          <tbody>
+            {graduations.map((g) => (
+              <tr key={g.id}>
+                <td>{g.estudiante ?? `#${g.enrollment_id}`}</td>
+                <td>{periodName(g.period_id)}</td>
+                <td>{g.tipo}</td>
+                <td>{g.fecha}</td>
+                <td><strong>{g.promedio_final ?? '—'}</strong></td>
+                <td>{g.creditos_aprobados}</td>
+                <td>{g.motivo ?? '—'}</td>
               </tr>
             ))}
           </tbody>

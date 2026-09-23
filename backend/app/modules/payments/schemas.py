@@ -3,7 +3,11 @@ from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.modules.payments.models import ESTADOS_PAGO, METODOS_PAGO
+from app.modules.payments.models import (
+    ESTADOS_PAGO,
+    METODOS_PAGO,
+    TIPOS_BECA,
+)
 
 
 class PaymentConceptCreate(BaseModel):
@@ -98,6 +102,46 @@ class PaymentRecordOut(BaseModel):
     estado: str
     fecha: datetime
     abonos: list[PaymentRecordDetailOut] = []
+
+
+# ── Becas y beneficios (Fase H) ───────────────────────────────────
+class ScholarshipCreate(BaseModel):
+    name: str = Field(min_length=3, max_length=120)
+    tipo: str = "PORCENTAJE"
+    valor: float = Field(ge=0)
+    vigencia_fin: date | None = None
+    is_active: bool = True
+
+    @model_validator(mode="after")
+    def validar(self):
+        if self.tipo not in TIPOS_BECA:
+            raise ValueError(
+                f"Tipo de beca inválido. Use: {', '.join(TIPOS_BECA)}"
+            )
+        if self.tipo == "PORCENTAJE" and self.valor > 100:
+            raise ValueError("El porcentaje no puede superar 100")
+        return self
+
+
+class ScholarshipRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    institution_id: int
+    name: str
+    tipo: str
+    valor: float
+    vigencia_fin: date | None
+    is_active: bool
+    created_at: datetime
+
+
+class BenefitCreate(BaseModel):
+    student_id: int
+    period_id: int
+    beca_id: int
+    descuento: float = Field(default=0, ge=0, le=100)
+    aplicado: bool = True
 
 
 class Message(BaseModel):

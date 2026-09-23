@@ -1,0 +1,1 @@
+"""Módulo Auditoría (Fase H): traza de acciones críticas en `auditoria`."""

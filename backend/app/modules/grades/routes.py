@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
 from app.modules.academics.models import Salon, Subject
+from app.modules.audit.services import registrar_auditoria
 from app.modules.auth.models import User
 from app.modules.grades.models import (
     Evaluation,
@@ -475,7 +476,7 @@ def register_evaluation_notas(
     evaluation_id: int,
     data: EvaluationNotasCreate,
     db: Session = Depends(get_db),
-    _teacher: User = Depends(teacher_roles),
+    teacher: User = Depends(teacher_roles),
 ):
     """Registra (upsert) notas de una evaluación para varias matrículas."""
     evaluation = db.get(Evaluation, evaluation_id)
@@ -510,6 +511,20 @@ def register_evaluation_notas(
         nota.score = item.score
         db.flush()
         pares.append((item.enrollment_id, evaluation.subject_id))
+    registrar_auditoria(
+        db,
+        user=teacher,
+        tabla="notas",
+        operacion="UPDATE",
+        registro_id=evaluation.id,
+        detalle={
+            "evaluacion": evaluation.name,
+            "evaluation_id": evaluation.id,
+            "subject_id": evaluation.subject_id,
+            "cantidad_notas": len(pares),
+        },
+        institution_id=evaluation.institution_id,
+    )
     db.commit()
     return [_grade_dict(db, enr, subj, min_pass) for enr, subj in pares]
 

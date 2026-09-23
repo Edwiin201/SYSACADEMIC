@@ -26,6 +26,9 @@ from app.modules.schedules.seed import backfill_asignaciones
 from app.modules.students.routes import router as students_router
 from app.modules.institutions.models import Institution
 from app.modules.institutions.routes import router as institutions_router
+from app.modules.audit.routes import router as audit_router
+from app.modules.graduation.routes import router as graduation_router
+from app.modules.institutions.seed import ensure_institution_config
 
 
 def seed_admin() -> None:
@@ -95,8 +98,10 @@ async def lifespan(app: FastAPI):
     backfill_evaluaciones()
     # 7) Fase G: cobros legacy migrados a cuentas por cobrar y pagos
     backfill_cuentas()
+    # 8) Fase H: configuración institucional (notas/moneda) desde la escala activa
     seed_admin()
     seed_institution()
+    ensure_institution_config()
     yield
 
 
@@ -125,6 +130,8 @@ app.include_router(grades_router, prefix="/api")
 app.include_router(attendance_router, prefix="/api")
 app.include_router(schedules_router, prefix="/api")
 app.include_router(payments_router, prefix="/api")
+app.include_router(graduation_router, prefix="/api")
+app.include_router(audit_router, prefix="/api")
 
 
 @app.get("/", include_in_schema=False)
