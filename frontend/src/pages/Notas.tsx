@@ -28,10 +28,42 @@ interface GradeRow {
   average: number | null
   passed: boolean | null
 }
+interface EvalType {
+  id: number
+  code: string
+  name: string
+  weight: number
+  is_active: boolean
+}
+interface EvalRow {
+  id: number
+  name: string
+  period_id: number | null
+  subject_id: number
+  subperiod_name: string | null
+  subperiod_closed: boolean
+  type_code: string | null
+  type_name: string | null
+  type_weight: number | null
+  notas_count: number
+}
+interface SubperiodRow {
+  id: number
+  period_id: number
+  name: string
+  position: number
+  is_active: boolean
+  is_closed: boolean
+}
+
+type Tab = 'notas' | 'evaluaciones'
 
 export default function Notas() {
   const { user } = useAuth()
-  const canEdit = user?.role === 'admin' || user?.role === 'docente'
+  const isAdmin = user?.role === 'admin'
+  const canEdit = isAdmin || user?.role === 'docente'
+
+  const [tab, setTab] = useState<Tab>('notas')
 
   const [periods, setPeriods] = useState<Period[]>([])
   const [programs, setPrograms] = useState<Program[]>([])
@@ -51,6 +83,16 @@ export default function Notas() {
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+
+  // Estado de la pestaña Evaluaciones
+  const [evalTypes, setEvalTypes] = useState<EvalType[]>([])
+  const [evalTypesDraft, setEvalTypesDraft] = useState<Record<number, string>>({})
+  const [newType, setNewType] = useState({ code: '', name: '', weight: '25' })
+  const [newEvalTypeId, setNewEvalTypeId] = useState('')
+  const [evaluations, setEvaluations] = useState<EvalRow[]>([])
+  const [subperiods, setSubperiods] = useState<SubperiodRow[]>([])
+  const [evalMsg, setEvalMsg] = useState('')
+  const [evalErr, setEvalErr] = useState('')
 
   useEffect(() => {
     api.get<Period[]>('/academic-periods').then((res) => {
@@ -194,14 +236,101 @@ export default function Notas() {
   const setFilter = (key: keyof typeof filters, value: string) =>
     setFilters((f) => ({ ...f, [key]: value }))
 
+  // ------------------------- Vista Evaluaciones ------------------------------
+
+  function loadEvaluaciones() {
+    if (!filters.period_id) return
+    const params: Record<string, string> = { period_id: filters.period_id }
+    if (filters.subject_id) params.subject_id = filters.subject_id
+    api
+      .get<EvalType[]>('/grades/evaluation-types')
+      .then((res) => {
+        setEvalTypes(res.data)
+        setNewEvalTypeId((cur) => (cur || String(res.data[0]?.id ?? '')))
+      })
+    api.get<EvalRow[]>('/grades/evaluations', { params }).then((res) => setEvaluations(res.data))
+    api.get<SubperiodRow[]>('/grades/subperiods', { params: { period_id: filters.period_id } }).then((res) => setSubperiods(res.data))
+  }
+
+  useEffect(() => {
+    if (tab === 'evaluaciones') loadEvaluaciones()
+  }, [tab, filters.period_id, filters.subject_id])
+
+  async function saveTypeWeight(t: EvalType) {
+    const value = Number(evalTypesDraft[t.id])
+    if (Number.isNaN(value)) return
+    const res = await api.put<EvalType>(`/grades/evaluation-types/${t.id}`, { weight: value })
+    setEvalTypes((ts) => ts.map((x) => (x.id === t.id ? res.data : x)))
+    setEvalTypesDraft((d) => ({ ...d, [t.id]: '' }))
+  }
+
+  async function addType(e: FormEvent) {
+    e.preventDefault()
+    setEvalErr('')
+    setEvalMsg('')
+    try {
+      await api.post('/grades/evaluation-types', {
+        code: newType.code,
+        name: newType.name,
+        weight: Number(newType.weight),
+      })
+      setNewType({ code: '', name: '', weight: '25' })
+      setEvalMsg('Tipo de evaluación creado.')
+      loadEvaluaciones()
+    } catch (err: unknown) {
+      const ex = err as { response?: { data?: { detail?: string } } }
+      setEvalErr(ex.response?.data?.detail ?? 'Error al crear el tipo')
+    }
+  }
+
+  async function addEvaluation(e: FormEvent) {
+    e.preventDefault()
+    if (!newEvalTypeId || !filters.subject_id) return
+    setEvalErr('')
+    setEvalMsg('')
+    try {
+      await api.post('/grades/evaluations', {
+        period_id: Number(filters.period_id),
+        subject_id: Number(filters.subject_id),
+        evaluation_type_id: Number(newEvalTypeId),
+      })
+      setEvalMsg('Evaluación creada para el curso.')
+      loadEvaluaciones()
+    } catch (err: unknown) {
+      const ex = err as { response?: { data?: { detail?: string } } }
+      setEvalErr(ex.response?.data?.detail ?? 'Error al crear la evaluación')
+    }
+  }
+
+  async function closeSubperiod(sp: SubperiodRow) {
+    if (!confirm(`¿Cerrar el subperíodo "${sp.name}"? Se congelarán sus notas.`)) return
+    await api.post(`/grades/subperiods/${sp.id}/close`)
+    loadEvaluaciones()
+  }
+
   return (
     <div>
       <h1>📝 Notas y Calificaciones</h1>
       <p className="muted">
         Selecciona el curso y materia para registrar las notas de los
-        estudiantes. El promedio y estado se calculan según la escala de la
-        institución.
+        estudiantes. El promedio se calcula ponderando cada evaluación
+        según su peso (final fija el promedio si está registrada).
       </p>
+
+      <div className="tabs">
+        <button
+          className={tab === 'notas' ? 'tab tab-active' : 'tab'}
+          onClick={() => setTab('notas')}
+        >
+          📊 Notas
+        </button>
+        <button
+          className={tab === 'evaluaciones' ? 'tab tab-active' : 'tab'}
+          onClick={() => setTab('evaluaciones')}
+        >
+          ⚖️ Evaluaciones y pesos
+        </button>
+      </div>
 
       <div className="card form-grid">
         <label>
@@ -247,88 +376,251 @@ export default function Notas() {
         </label>
       </div>
 
-      {rows.length > 0 && (
-        <form onSubmit={handleSave}>
-          <table>
-            <thead>
-              <tr>
-                <th>Estudiante</th>
-                <th>Nota 1</th>
-                <th>Nota 2</th>
-                <th>Nota 3</th>
-                <th>Nota final</th>
-                <th>Promedio</th>
-                <th>Estado</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r, i) => {
-                const st = studentOf(r.enrollment_id)
-                const average =
-                  r.average ??
-                  (() => {
-                    const values = [r.partial_one, r.partial_two, r.partial_three]
-                      .map((v) => (v ? Number(v) : null))
-                      .filter((v): v is number => v !== null)
-                    if (r.final_note) return Number(r.final_note)
-                    return values.length > 0
-                      ? Math.round((values.reduce((a, b) => a + b, 0) / values.length) * 100) / 100
-                      : null
-                  })()
-                return (
-                  <tr key={r.enrollment_id}>
+      {tab === 'notas' && (
+        <>
+          {rows.length > 0 && (
+            <form onSubmit={handleSave}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Estudiante</th>
+                    <th>Nota 1</th>
+                    <th>Nota 2</th>
+                    <th>Nota 3</th>
+                    <th>Nota final</th>
+                    <th>Promedio</th>
+                    <th>Estado</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r, i) => {
+                    const st = studentOf(r.enrollment_id)
+                    const average =
+                      r.average ??
+                      (() => {
+                        const values = [r.partial_one, r.partial_two, r.partial_three]
+                          .map((v) => (v ? Number(v) : null))
+                          .filter((v): v is number => v !== null)
+                        if (r.final_note) return Number(r.final_note)
+                        return values.length > 0
+                          ? Math.round((values.reduce((a, b) => a + b, 0) / values.length) * 100) / 100
+                          : null
+                      })()
+                    return (
+                      <tr key={r.enrollment_id}>
+                        <td>
+                          <strong>{st ? `${st.last_name}, ${st.first_name}` : `#${r.enrollment_id}`}</strong>
+                        </td>
+                        {(['partial_one', 'partial_two', 'partial_three', 'final_note'] as const).map((field) => (
+                          <td key={field}>
+                            <input
+                              className="nota-input"
+                              type="number"
+                              step="0.1"
+                              min="0"
+                              max="20"
+                              value={r[field]}
+                              disabled={!canEdit}
+                              onChange={(e) => updateCell(i, field, e.target.value)}
+                            />
+                          </td>
+                        ))}
+                        <td>{average ?? '—'}</td>
+                        <td>
+                          {average == null ? (
+                            '—'
+                          ) : (
+                            <span className={average >= 10.5 ? 'badge' : 'badge badge-danger'}>
+                              {average >= 10.5 ? 'Aprobado' : 'Reprobado'}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+
+              {canEdit && (
+                <>
+                  {error && <p className="error">{error}</p>}
+                  {message && <p className="ok">{message}</p>}
+                  <div className="row" style={{ marginTop: 12 }}>
+                    <button className="btn btn-primary" disabled={saving}>
+                      {saving ? 'Guardando…' : 'Guardar notas'}
+                    </button>
+                  </div>
+                </>
+              )}
+            </form>
+          )}
+
+          {rows.length === 0 && (
+            <p className="muted">
+              No hay estudiantes matriculados en el curso seleccionado, o aún no
+              hay materias para el programa.
+            </p>
+          )}
+        </>
+      )}
+
+      {tab === 'evaluaciones' && (
+        <>
+          {evalMsg && <p className="ok">{evalMsg}</p>}
+          {evalErr && <p className="error">{evalErr}</p>}
+
+          <div className="card">
+            <h2>Tipos de evaluación (pesos del promedio)</h2>
+            <table>
+              <thead>
+                <tr>
+                  <th>Código</th>
+                  <th>Nombre</th>
+                  <th>Peso %</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {evalTypes.map((t) => (
+                  <tr key={t.id}>
+                    <td><code>{t.code}</code></td>
+                    <td>{t.name}</td>
                     <td>
-                      <strong>{st ? `${st.last_name}, ${st.first_name}` : `#${r.enrollment_id}`}</strong>
+                      <input
+                        className="nota-input"
+                        type="number"
+                        min="0"
+                        max="100"
+                        step="5"
+                        value={evalTypesDraft[t.id] ?? String(t.weight)}
+                        disabled={!isAdmin}
+                        onChange={(e) =>
+                          setEvalTypesDraft((d) => ({ ...d, [t.id]: e.target.value }))
+                        }
+                      />
                     </td>
-                    {(['partial_one', 'partial_two', 'partial_three', 'final_note'] as const).map((field) => (
-                      <td key={field}>
-                        <input
-                          className="nota-input"
-                          type="number"
-                          step="0.1"
-                          min="0"
-                          max="20"
-                          value={r[field]}
-                          disabled={!canEdit}
-                          onChange={(e) => updateCell(i, field, e.target.value)}
-                        />
-                      </td>
-                    ))}
-                    <td>{average ?? '—'}</td>
                     <td>
-                      {average == null ? (
-                        '—'
-                      ) : (
-                        <span className={average >= 10.5 ? 'badge' : 'badge badge-danger'}>
-                          {average >= 10.5 ? 'Aprobado' : 'Reprobado'}
-                        </span>
+                      {isAdmin && (evalTypesDraft[t.id] ?? String(t.weight)) !== String(t.weight) && (
+                        <button className="btn btn-ghost small-btn" onClick={() => saveTypeWeight(t)}>
+                          💾
+                        </button>
                       )}
                     </td>
                   </tr>
-                )
-              })}
-            </tbody>
-          </table>
+                ))}
+              </tbody>
+            </table>
+            {isAdmin && (
+              <form className="row" onSubmit={addType} style={{ gap: 8, marginTop: 8 }}>
+                <input
+                  className="input"
+                  placeholder="codigo (p.ej. practica1)"
+                  value={newType.code}
+                  onChange={(e) => setNewType({ ...newType, code: e.target.value })}
+                  required
+                />
+                <input
+                  className="input"
+                  placeholder="Nombre"
+                  value={newType.name}
+                  onChange={(e) => setNewType({ ...newType, name: e.target.value })}
+                  required
+                />
+                <input
+                  className="input"
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={newType.weight}
+                  onChange={(e) => setNewType({ ...newType, weight: e.target.value })}
+                  required
+                />
+                <button className="btn btn-primary">Crear tipo</button>
+              </form>
+            )}
+          </div>
 
-          {canEdit && (
-            <>
-              {error && <p className="error">{error}</p>}
-              {message && <p className="ok">{message}</p>}
-              <div className="row" style={{ marginTop: 12 }}>
-                <button className="btn btn-primary" disabled={saving}>
-                  {saving ? 'Guardando…' : 'Guardar notas'}
-                </button>
-              </div>
-            </>
+          {filters.subject_id && (
+            <div className="card">
+              <h2>Evaluaciones del curso seleccionado</h2>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Evaluación</th>
+                    <th>Tipo</th>
+                    <th>Peso %</th>
+                    <th>Subperíodo</th>
+                    <th>Notas</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {evaluations.map((ev) => (
+                    <tr key={ev.id}>
+                      <td>{ev.name}</td>
+                      <td><code>{ev.type_code}</code></td>
+                      <td>{ev.type_weight}</td>
+                      <td>
+                        {ev.subperiod_name || '—'}
+                        {ev.subperiod_closed && <span className="badge badge-danger">Cerrado</span>}
+                      </td>
+                      <td>{ev.notas_count}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {canEdit && (
+                <form className="row" onSubmit={addEvaluation} style={{ gap: 8, marginTop: 8 }}>
+                  <select
+                    className="input"
+                    value={newEvalTypeId}
+                    onChange={(e) => setNewEvalTypeId(e.target.value)}
+                  >
+                    {evalTypes.map((t) => (
+                      <option key={t.id} value={t.id}>{t.name} ({t.code})</option>
+                    ))}
+                  </select>
+                  <button className="btn btn-primary">Crear evaluación del curso</button>
+                </form>
+              )}
+            </div>
           )}
-        </form>
-      )}
 
-      {rows.length === 0 && (
-        <p className="muted">
-          No hay estudiantes matriculados en el curso seleccionado, o aún no
-          hay materias para el programa.
-        </p>
+          <div className="card">
+            <h2>Subperíodos</h2>
+            <table>
+              <thead>
+                <tr>
+                  <th>Nombre</th>
+                  <th>Posición</th>
+                  <th>Estado</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {subperiods.map((sp) => (
+                  <tr key={sp.id}>
+                    <td>{sp.name}</td>
+                    <td>{sp.position}</td>
+                    <td>
+                      {sp.is_closed
+                        ? <span className="badge badge-danger">Cerrado</span>
+                        : sp.is_active
+                          ? <span className="badge">Activo</span>
+                          : <span className="badge">Abierto</span>}
+                    </td>
+                    <td>
+                      {isAdmin && !sp.is_closed && (
+                        <button className="btn btn-ghost" onClick={() => closeSubperiod(sp)}>
+                          Cerrar
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
     </div>
   )

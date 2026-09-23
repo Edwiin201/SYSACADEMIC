@@ -92,7 +92,8 @@ Abre **http://localhost:5173** en Chrome e inicia sesión.
 
 El sistema evoluciona por fases hacia la propuesta de base de datos de la tesis
 (40+ tablas, RBAC, multi-tenant, procedimientos almacenados). El plan completo
-está en [`PLAN_MIGRACION.md`](./PLAN_MIGRACION.md).
+está en [`PLAN_MIGRACION.md`](./PLAN_MIGRACION.md) y el modelo propuesto completo
+en [`docs/modelo_bd_propuesto.sql`](./docs/modelo_bd_propuesto.sql).
 
 | Fase | Alcance | Estado |
 |------|---------|--------|
@@ -101,7 +102,7 @@ está en [`PLAN_MIGRACION.md`](./PLAN_MIGRACION.md).
 | C | Malla curricular, salones y aulas (tablas `study_plans`, `study_plan_courses`, `classrooms`, `salons`; `enrollments.salon_id`) | ✅ Implementado |
 | D | Matrícula por cursos y lista de espera (tablas `enrollment_courses`, `salon_waitlist`; flujo `sp_solicitar_matricula` con cupo/cola) | ✅ Implementado |
 | E | Asignaciones docentes, sesiones y asistencia por sesión (tablas `teacher_assignments`, `class_sessions`, `student_attendance`; `schedules.assignment_id`; docentes solo en sus asignaciones) | ✅ Implementado |
-| F | Subperiodos, evaluaciones y notas ponderadas | ⏳ Pendiente |
+| F | Subperiodos, evaluaciones y notas ponderadas (tablas `subperiods`, `evaluation_types`, `evaluations`, `notas`; promedio ponderado `fn_promedio_estudiante`; `grades` queda legacy) | ✅ Implementado |
 | G | Cuentas por cobrar, pagos y amortización | ⏳ Pendiente |
 | H | Becas, egreso, configuración y auditoría | ⏳ Pendiente |
 | I | Convergencia: procedimientos PostgreSQL, multi-tenant, limpieza | ⏳ Pendiente |

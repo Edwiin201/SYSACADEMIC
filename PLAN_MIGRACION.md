@@ -232,22 +232,35 @@ matrícula del estudiante. El índice parcial `uq_session_generic_date`
 
 ---
 
-### Fase F — Subperiodos, evaluaciones y notas ponderadas *(la más pesada)*
-**BD:** tablas nuevas `subperiodos_academicos`, `tipos_evaluacion`, `evaluaciones`,
-`notas`. La tabla `grades` queda marcada como legacy.
+### Fase F — Subperiodos, evaluaciones y notas ponderadas ✅ *(implementada)*
 
-**Backend:** migración de las filas de `grades` → para cada (matrícula, materia) se
-crean las evaluaciones "Parcial 1/2/3" y "Final" (configurables) en el subperiodo
-activo y su nota correspondiente; el promedio ponderado (`fn_promedio_estudiante`)
-reemplaza al promedio simple en Python, respetando `peso` de cada evaluación. Se
-conserva el endpoint `POST /grades/bulk` (sigue calculando promedio y aprobado) pero
-escribe en `notas`. Opcional: cerrar subperiodo (equivalente a `sp_cerrar_subperiodo`).
+**BD:** tablas nuevas `subperiods` (`subperiodos_academicos`), `evaluation_types`
+(`tipos_evaluacion`), `evaluations` (`evaluaciones`) y `notas`. La tabla `grades`
+queda marcada como legacy (sus filas se conservan; los endpoints individuales
+`/grades/{id}` siguen leyéndola como histórico).
 
-**Frontend:** la página Notas mantiene la vista actual (parciales + final) y gana
-una vista "Evaluaciones" para docentes/admin.
+**Backend:** `backfill_evaluaciones` siembra los tipos por defecto (Parcial 1/2/3 y
+Final, peso 25 c/u) y un subperíodo "Período completo" por período académico; luego
+migra cada fila de `grades` a una evaluación del tipo correspondiente por (materia,
+grupo/salón, período) y su nota. El promedio usa `fn_promedio_estudiante` (Python):
+**la nota final fija el promedio**; si no existe, pondera los parciales presentes
+re-normalizando por la suma de sus pesos — con los pesos por defecto (iguales)
+coincide exactamente con el promedio simple legacy, así las notas migradas se ven
+idénticas. `POST /grades/bulk` conserva su contrato pero escribe en `notas`. Nuevos
+endpoints: CRUD de `evaluation-types` (cambiar un peso recalcula los promedios),
+`evaluations` (find-or-create por curso/grupo/período + nota final fija si la hay)
+con `POST /evaluations/{id}/notas` (validando pertenencia al salón, misma regla de
+la tesis) y `subperiods` con cierre (`sp_cerrar_subperiodo`: congela sus notas —
+escribir en un subperíodo cerrado devuelve 400).
 
-**Verificación:** las notas existentes se ven idénticas tras la migración; cambiar el
-peso de una evaluación recalcula el promedio.
+**Frontend:** la página Notas mantiene la vista actual (parciales + final) y gana la
+pestaña "⚖️ Evaluaciones y pesos": editar peso de cada tipo (recalcula promedios),
+crear tipos y evaluaciones del curso seleccionado, y cerrar subperíodos (admin).
+
+**Verificación:** la nota migrada (P1=9, P2=8) se ve idéntica (promedio 8.5);
+cambiar el peso de una evaluación recalcula el promedio; un subperíodo cerrado
+rechaza escrituras (400); el peso fuera de 0–100 se valida; borrar un tipo en uso
+da 409.
 
 ---
 

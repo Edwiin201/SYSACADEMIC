@@ -6,6 +6,47 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.modules.grades.models import TIPOS_NOTAS
 
 
+# ------------------------------ Fase F: evaluaciones -------------------------
+
+class EvaluationTypeCreate(BaseModel):
+    code: str = Field(min_length=1, max_length=20, pattern="^[a-z0-9_]+$")
+    name: str = Field(min_length=1, max_length=80)
+    weight: float = Field(default=25.0, ge=0, le=100)
+
+
+class EvaluationTypeUpdate(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
+    weight: float | None = Field(default=None, ge=0, le=100)
+    is_active: bool | None = None
+
+
+class EvaluationCreate(BaseModel):
+    period_id: int | None = None
+    subject_id: int
+    salon_id: int | None = None
+    evaluation_type_id: int
+    subperiod_id: int | None = None
+
+
+class EvaluationNotaItem(BaseModel):
+    enrollment_id: int
+    score: float | None = Field(default=None, ge=0, le=20)
+
+
+class EvaluationNotasCreate(BaseModel):
+    """Notas de una evaluación para varias matrículas (upsert)."""
+    items: list[EvaluationNotaItem] = Field(min_length=1)
+
+
+class SubperiodCreate(BaseModel):
+    period_id: int
+    name: str = Field(min_length=1, max_length=80)
+    position: int = Field(default=1, ge=1)
+
+
+# ------------------------------------- Legacy --------------------------------
+
+
 class GradeUpsert(BaseModel):
     enrollment_id: int
     subject_id: int
