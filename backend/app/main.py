@@ -8,6 +8,7 @@ from sqlalchemy import select
 from app.core.config import settings
 from app.core.database import Base, SessionLocal, engine
 from app.core.migrations import run_migrations
+from app.core.procedures import install_procedures
 from app.core.security import hash_password
 from app.modules.auth.models import Role, User
 from app.modules.auth.routes import router as auth_router
@@ -86,6 +87,8 @@ async def lifespan(app: FastAPI):
     # 1) Crea tablas nuevas que falten; 2) migraciones idempotentes (ALTERs)
     Base.metadata.create_all(bind=engine)
     run_migrations()
+    # Fase I: procedimientos y triggers (sp_* y fn_* de la propuesta de tesis)
+    install_procedures()
     # 3) Semillas RBAC: roles/permisos, vinculacion de usuarios y admin inicial
     seed_roles_permisos()
     backfill_user_rbac()

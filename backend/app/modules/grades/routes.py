@@ -12,7 +12,7 @@ matrícula); `evaluaciones` cuelgan de un curso/grupo/período y de un
   tabla legacy `grades` (histórico).
 """
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -608,13 +608,15 @@ def close_subperiod(
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
 ):
-    """Cierra un subperíodo (`sp_cerrar_subperiodo`): congela sus notas."""
-    subperiod = db.get(Subperiod, subperiod_id)
-    if subperiod is None:
+    """Cierra un subperíodo invocando `sp_cerrar_subperiodo` (congela notas)."""
+    if db.get(Subperiod, subperiod_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Subperíodo no encontrado")
-    subperiod.is_closed = True
-    subperiod.is_active = False
+    db.execute(
+        text("SELECT sp_cerrar_subperiodo(:sid)"),
+        {"sid": subperiod_id},
+    )
     db.commit()
+    subperiod = db.get(Subperiod, subperiod_id)
     return Message(detail=f"Subperíodo '{subperiod.name}' cerrado")
 
 

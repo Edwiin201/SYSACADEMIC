@@ -3,7 +3,7 @@
 Lectura: usuarios autenticados. Escritura: solo administradores.
 """
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -239,11 +239,13 @@ def _salon_ocupacion(db: Session, salon_id: int) -> int:
 
 
 def _matricular_con_salon(db: Session, data: EnrollmentCreate) -> dict:
-    """Equivalente Python a `sp_solicitar_matricula` (Fase D).
+    """Matrícula con salón: la decisión cupo/lista de espera la toma el SP
+    `sp_solicitar_matricula` (Fase I), que antes vivía en Python (Fase D).
 
-    Bloquea el salón (FOR UPDATE), valida cupo; si hay espacio crea la
-    matrícula y puebla los cursos obligatorios del plan del programa; si
-    está lleno, encola al estudiante con posición = MAX+1.
+    Python bloquea el salón (FOR UPDATE) y pre-valida; el procedimiento
+    decide atómicamente si hay cupo (creada=TRUE) o encola con posición
+    = MAX+1 (creada=FALSE). Con cupo, Python crea la matrícula y puebla
+    los cursos obligatorios del plan del programa.
     """
     salon = db.scalar(
         select(Salon).where(Salon.id == data.salon_id).with_for_update()
@@ -256,35 +258,51 @@ def _matricular_con_salon(db: Session, data: EnrollmentCreate) -> dict:
             "El salón no está activo en este período",
         )
 
-    ocupacion = _salon_ocupacion(db, salon.id)
-    if ocupacion >= salon.capacity:
-        ya_en_cola = db.scalar(
-            select(SalonWaitlist).where(
+    # 409 si el estudiante ya espera en este salón (antes de invocar el SP).
+    ya_en_cola = db.scalar(
+        select(SalonWaitlist).where(
+            SalonWaitlist.salon_id == salon.id,
+            SalonWaitlist.student_id == data.student_id,
+            SalonWaitlist.status == "esperando",
+        )
+    )
+    if ya_en_cola:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "El estudiante ya está en la lista de espera de este salón",
+        )
+
+    # Fase I: la decisión cupo / lista de espera la toma `sp_solicitar_matricula`
+    # en la BD (cuenta la ocupación y encola con posición = MAX+1, atómicamente).
+    row = (
+        db.execute(
+            text("SELECT * FROM sp_solicitar_matricula(:sid, :student_id)"),
+            {"sid": salon.id, "student_id": data.student_id},
+        )
+        .mappings()
+        .one()
+    )
+
+    if not row["creada"]:
+        # El procedimiento ya insertó la fila en `salon_waitlist`.
+        waitlist = db.scalar(
+            select(SalonWaitlist)
+            .where(
                 SalonWaitlist.salon_id == salon.id,
                 SalonWaitlist.student_id == data.student_id,
                 SalonWaitlist.status == "esperando",
             )
+            .order_by(SalonWaitlist.id.desc())
         )
-        if ya_en_cola:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                "El estudiante ya está en la lista de espera de este salón",
-            )
-        max_pos = db.scalar(
-            select(func.max(SalonWaitlist.position)).where(
-                SalonWaitlist.salon_id == salon.id
-            )
-        ) or 0
-        waitlist = SalonWaitlist(
-            salon_id=salon.id,
-            student_id=data.student_id,
-            position=max_pos + 1,
-        )
-        db.add(waitlist)
         db.commit()
         db.refresh(waitlist)
         student = db.get(Student, data.student_id)
-        nombre = f"{student.last_name}, {student.first_name}" if student else f"#{data.student_id}"
+        nombre = (
+            f"{student.last_name}, {student.first_name}"
+            if student
+            else f"#{data.student_id}"
+        )
+        ocupacion = _salon_ocupacion(db, salon.id)
         return {
             "created": False,
             "enrollment": None,

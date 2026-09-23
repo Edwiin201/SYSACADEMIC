@@ -14,7 +14,7 @@ La tabla `attendance` legacy se conserva (limpieza en Fase I).
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -165,28 +165,33 @@ def bulk_create_attendance(
                     "de la sesión",
                 )
 
-    results = []
+    # Fase I: cada registro se delega a `sp_registrar_asistencia` (upsert) y la
+    # pertenencia al salón queda garantizada por el trigger
+    # `fn_validar_asistencia_estudiante` a nivel de base de datos.
     for item in data.items:
-        record = db.scalar(
-            select(StudentAttendance).where(
-                StudentAttendance.session_id == session.id,
-                StudentAttendance.enrollment_id == item.enrollment_id,
-            )
+        db.execute(
+            text("SELECT sp_registrar_asistencia(:s, :enr, :estado)"),
+            {
+                "s": session.id,
+                "enr": item.enrollment_id,
+                "estado": item.status,
+            },
         )
-        if record is None:
-            record = StudentAttendance(
-                session_id=session.id,
-                enrollment_id=item.enrollment_id,
-                status=item.status,
-            )
-            db.add(record)
-        else:
-            record.status = item.status
-        db.flush()
-        results.append(_attendance_dict(record, session))
 
     db.commit()
-    return results
+    records = db.scalars(
+        select(StudentAttendance).where(
+            StudentAttendance.session_id == session.id,
+            StudentAttendance.enrollment_id.in_(
+                [item.enrollment_id for item in data.items]
+            ),
+        )
+    ).all()
+    by_enrollment = {r.enrollment_id: r for r in records}
+    return [
+        _attendance_dict(by_enrollment[item.enrollment_id], session)
+        for item in data.items
+    ]
 
 
 @router.delete("/{attendance_id}", response_model=Message)

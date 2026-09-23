@@ -336,20 +336,23 @@ y "🛡️ Auditoría" en Instituciones (admin).
 
 ---
 
-### Fase I — Convergencia e integridad en la BD (opcional, para la tesis)
-- **Portar la lógica crítica a PostgreSQL:** `sp_solicitar_matricula`, `sp_registrar_pago`,
-  `sp_registrar_asistencia`, `sp_cerrar_subperiodo`; los endpoints del backend pasan a
-  invocar los procedimientos (o se documentan como invocados por la app) para que el
-  SQL de la tesis sea real.
-- **Multi-institución funcional:** vista/servicio de "institución activa" para el
-  superadmin y aislamiento real de datos por `institucion_id`.
-- **Limpieza:** eliminar tablas legacy (`grades`, `sections`) y columnas sobrantes
-  (`users.role`, `schedules.teacher_user_id`).
+### Fase I — Convergencia e integridad en la BD (en curso)
+- ✅ **Procedimientos PostgreSQL portados y en uso:** `sp_solicitar_matricula` (cupo/lista de
+  espera), `fn_validar_asistencia_estudiante` + trigger `tg_validar_asistencia_estudiante`,
+  `sp_registrar_asistencia` (upsert), `fn_aplicar_pago_cuenta` (abono y recálculo de
+  saldo/estado), `sp_registrar_pago` (abono completo: pago + detalle + recálculo) y
+  `sp_cerrar_subperiodo`. Se instalan de forma idempotente en cada arranque
+  (`backend/app/core/procedures.py`) y los endpoints del backend los invocan: matrícula
+  con salón, pago de cobros, asistencia y cierre de subperíodo.
+- ✅ **Entregable:** `docs/ddl_final.sql` (DDL completo de los modelos + procedimientos) y
+  `docs/diagrama_er.md` (diagrama ER en Mermaid), generados desde los modelos con
+  `backend/scripts/generate_ddl.py` (43 tablas, 6 funciones, 1 trigger).
+- ⏳ **Multi-institución funcional:** vista/servicio de "institución activa" para el
+  superadmin y aislamiento real de datos por `institucion_id` (pendiente).
+- ⏳ **Limpieza:** eliminar tablas legacy (`grades`, `sections`) y columnas sobrantes
+  (`schedules.teacher_user_id`; `users.role` ya retirado en la Fase B) (pendiente).
 - **Opcional:** renombrar tablas/columnas al español de la propuesta (ALTER TABLE
-  RENAME, una sola vez) para que coincida 1:1 con el script de la tesis, y regenerar
-  el DDL final desde los modelos.
-- **Entregable:** script DDL completo (equivalente a tu SQL) generado desde los
-  modelos + diagrama ER de la versión final.
+  RENAME, una sola vez) para que coincida 1:1 con el script de la tesis.
 
 ---
 

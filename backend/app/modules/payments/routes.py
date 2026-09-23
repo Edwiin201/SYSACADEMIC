@@ -13,7 +13,8 @@ Lectura: usuarios autenticados. Escritura: solo administradores.
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -424,53 +425,54 @@ def pay_payment(
     db: Session = Depends(get_db),
     admin: User = Depends(admin_only),
 ):
-    """Registra un abono creando `pagos` + `pago_detalles` (fn_aplicar_pago_cuenta)."""
-    cuenta = db.scalar(
-        select(Receivable).where(Receivable.id == payment_id).with_for_update()
-    )
+    """Registra un abono invocando `sp_registrar_pago` (Fase I).
+
+    El procedimiento valida el saldo con `fn_aplicar_pago_cuenta` (FOR UPDATE),
+    crea `pagos` + `pago_detalles` y recalcula saldo/estado de la cuenta.
+    """
+    cuenta = db.get(Receivable, payment_id)
     if cuenta is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Cobro no encontrado")
     if cuenta.estado == "anulado":
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "El cobro está anulado")
 
-    if data.amount > cuenta.saldo + 0.001:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            f"El abono supera el saldo pendiente ({cuenta.saldo:.2f})",
-        )
+    try:
+        row = db.execute(
+            text(
+                "SELECT * FROM sp_registrar_pago"
+                "(:inst, :mat, :cuenta, :monto, :medio, :nop_operacion)"
+            ),
+            {
+                "inst": cuenta.institution_id,
+                "mat": cuenta.enrollment_id,
+                "cuenta": cuenta.id,
+                "monto": round(data.amount, 2),
+                "medio": data.method,
+                "nop_operacion": data.reference,
+            },
+        ).mappings().one()
+    except SQLAlchemyError as exc:  # el procedimiento valida el saldo
+        detalle = str(getattr(exc, "orig", None) or exc)
+        if "excede el saldo" in detalle:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                f"El abono supera el saldo pendiente ({cuenta.saldo:.2f})",
+            ) from None
+        raise
 
-    pago = PaymentRecord(
-        institution_id=cuenta.institution_id,
-        enrollment_id=cuenta.enrollment_id,
-        numero_operacion=data.reference,
-        medio=data.method,
-        monto_total=round(data.amount, 2),
-        estado="realizado",
-    )
-    db.add(pago)
-    db.flush()
-    db.add(
-        PaymentRecordDetail(
-            pago_id=pago.id,
-            cuenta_id=cuenta.id,
-            monto_abono=round(data.amount, 2),
-        )
-    )
-    cuenta.saldo = round(cuenta.saldo - data.amount, 2)
-    _recalcular_estado(cuenta)
     registrar_auditoria(
         db,
         user=admin,
         tabla="pagos",
         operacion="INSERT",
-        registro_id=pago.id,
+        registro_id=row["pago_id"],
         detalle={
             "cuenta_id": cuenta.id,
             "enrollment_id": cuenta.enrollment_id,
             "monto": round(data.amount, 2),
             "medio": data.method,
             "numero_operacion": data.reference,
-            "saldo_restante": round(cuenta.saldo, 2),
+            "saldo_restante": float(row["saldo_restante"]),
         },
         institution_id=cuenta.institution_id,
     )
