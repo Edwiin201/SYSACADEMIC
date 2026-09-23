@@ -32,6 +32,10 @@ class Student(Base):
     institution_id: Mapped[int] = mapped_column(
         ForeignKey("institutions.id", ondelete="CASCADE"), index=True
     )
+    # Datos demográficos en tabla personas (Fase B)
+    person_id: Mapped[int | None] = mapped_column(
+        ForeignKey("persons.id", ondelete="RESTRICT"), unique=True, index=True
+    )
     # Cuenta de usuario asociada (role = estudiante o representante)
     user_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), unique=True

@@ -18,6 +18,11 @@ ALTER_COLUMNS = [
     # Fase A - RBAC: el usuario pasa a pertenecer a una institución y un rol
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS institution_id BIGINT",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS role_id BIGINT",
+    # Fase B - Personas: vínculo usuario/estudiante con la tabla persons
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS person_id BIGINT",
+    "ALTER TABLE students ADD COLUMN IF NOT EXISTS person_id BIGINT",
+    # Fase B - el rol legacy se elimina (ahora deriva del rol RBAC)
+    "ALTER TABLE users DROP COLUMN IF EXISTS role",
 ]
 
 # Constraints FK a verificar antes de crear (conname -> sentencia)
@@ -31,6 +36,16 @@ ALTER_FKS = [
         "fk_users_role_id",
         "ALTER TABLE users ADD CONSTRAINT fk_users_role_id "
         "FOREIGN KEY (role_id) REFERENCES roles(id) ON DELETE RESTRICT",
+    ),
+    (
+        "fk_users_person_id",
+        "ALTER TABLE users ADD CONSTRAINT fk_users_person_id "
+        "FOREIGN KEY (person_id) REFERENCES persons(id) ON DELETE RESTRICT",
+    ),
+    (
+        "fk_students_person_id",
+        "ALTER TABLE students ADD CONSTRAINT fk_students_person_id "
+        "FOREIGN KEY (person_id) REFERENCES persons(id) ON DELETE RESTRICT",
     ),
 ]
 

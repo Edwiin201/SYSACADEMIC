@@ -94,21 +94,36 @@ la lista `permisos`, para no romper el frontend.
 
 ---
 
-### Fase B — Personas, docentes y apoderados
-**BD:** tablas nuevas `personas`, `docentes`, `apoderados`, `estudiante_apoderado`.
+### Fase B — Personas, docentes y apoderados ✅
+**BD (implementado):** tablas nuevas `persons`, `teachers`, `guardians`,
+`student_guardians` (equivalentes a `personas`, `docentes`, `apoderados`,
+`estudiante_apoderado`). `users.person_id` y `students.person_id` (nullable,
+único). `users.role` **eliminada** con `DROP COLUMN`; el rol legacy ahora es una
+**propiedad calculada** del modelo `User` derivada de `role_id` (mapa
+`CODIGO_A_ROLE_LEGACY` en `auth/models.py`) — el frontend no cambió.
 
-**Backend:** migración de `students` → `personas` (backfill idempotente: crea la
-persona desde los datos del estudiante y enlaza `persona_id`). Los campos
-`representative_*` actuales se convierten en un `apoderado` + `estudiante_apoderado`
-(solo donde haya representante). CRUD de docentes (crear usuario+persona+docente,
-como ya se hace con estudiantes). Al final de la fase, `users.role` deja de usarse
-en el backend (queda en la tabla solo como dato) y se elimina con `DROP COLUMN`.
+**Backend (implementado):**
+- Nuevo módulo `people` (`personas`): modelos, CRUD de docentes y apoderados,
+  vínculos estudiante↔apoderado (`relationship`, `is_primary_contact`,
+  `authorized_pickup`), y `servicios` con dedupe por documento
+  (`obtener_o_crear_persona`, `cuenta_para_persona`).
+- Backfill idempotente (`people/seed.backfill_personas`): estudiantes → `persons`,
+  usuarios con rol DOCENTE → fila en `teachers` (persona de respaldo
+  `AUTO-USER-<id>`), representantes legacy (`representative_*`) → apoderados.
+- `students/` al crear estudiante crea su persona; la cuenta se crea con `role_id`
+  e `institution_id` (sin tocar la columna legacy).
+- Migraciones (`core/migrations.py`): `ADD COLUMN IF NOT EXISTS persons_rel`,
+  `DROP COLUMN IF EXISTS role`, FKs `fk_users_person_id`, `fk_students_person_id`.
 
-**Frontend:** la página Estudiantes gana una pestaña "Apoderados" (vincular/crear);
-nueva página/tab Docentes. El sidebar sigue filtrando por `role`.
+**Frontend (implementado):** página **Docentes** (admin: formulario + tabla con
+creación automática de cuenta); pestaña **Apoderados** en Estudiantes (vincular
+apoderado existente, crear apoderado con/sin cuenta, ver/desvincular del
+estudiante seleccionado, listado de apoderados registrados).
 
-**Verificación:** crear estudiante sigue creando su usuario; crear docente le asigna
-rol DOCENTE y persona; login de apoderado (nuevo) funciona.
+**Verificación (implementado):** login admin/docente/estudiante sigue devolviendo
+`role` legacy (propiedad); crear docente y apoderado genera su cuenta
+(`<tipo>.<número>` / `123456`) y su login devuelve `role=docente|representante`;
+vínculo padre/madre + desvincular funcionan; `tsc -b` limpio; Vite HTTP 200.
 
 ---
 

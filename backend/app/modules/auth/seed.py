@@ -114,24 +114,25 @@ def seed_roles_permisos() -> None:
 
 
 def backfill_user_rbac() -> None:
-    """Asigna rol_id (e institucion_id) a usuarios legacy sin asignar.
+    """Asigna rol_id (e institucion_id) a usuarios sin asignar.
 
-    - El rol legacy mapea al codigo RBAC equivalente.
+    - Los usuarios ya vinculados (Fase A) no se tocan.
+    - Los nuevos sin rol se asumen ESTUDIANTE.
     - El SUPERADMIN (admin) queda global: institution_id NULL.
     - Los demas roles se vinculan a la primera institucion del sistema.
     """
     db = SessionLocal()
     try:
         institucion = db.scalar(select(Institution).limit(1))
+        estudiante = db.scalar(select(Role).where(Role.code == "ESTUDIANTE"))
         cambios = False
         for user in db.scalars(select(User)).all():
-            if user.role_id is None:
-                codigo = codigo_para_usuario(user.role)
-                rol = db.scalar(select(Role).where(Role.code == codigo))
-                if rol is not None:
-                    user.role_id = rol.id
-                    cambios = True
-            if user.institution_id is None and user.role != "admin":
+            if user.role_id is None and estudiante is not None:
+                user.role_id = estudiante.id
+                cambios = True
+            if user.institution_id is None and (
+                user.role_obj is None or user.role_obj.code != "SUPERADMIN"
+            ):
                 if institucion is not None:
                     user.institution_id = institucion.id
                     cambios = True

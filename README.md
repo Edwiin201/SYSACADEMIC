@@ -97,7 +97,7 @@ está en [`PLAN_MIGRACION.md`](./PLAN_MIGRACION.md).
 | Fase | Alcance | Estado |
 |------|---------|--------|
 | A | RBAC: roles, permisos y matriz rol↔permiso (tablas `roles`, `permissions`, `role_permissions`) + `/me` con permisos | ✅ Implementado |
-| B | Personas, docentes y apoderados | ⏳ Pendiente |
+| B | Personas, docentes y apoderados (tablas `persons`, `teachers`, `guardians`, `student_guardians`; `users.role` → rol derivado del RBAC) | ✅ Implementado |
 | C | Malla curricular, salones y aulas | ⏳ Pendiente |
 | D | Matrícula por cursos y lista de espera | ⏳ Pendiente |
 | E | Asignaciones docentes, sesiones y asistencia por sesión | ⏳ Pendiente |

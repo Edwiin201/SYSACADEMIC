@@ -36,7 +36,7 @@ interface Program { id: number; name: string; kind: string }
 interface Grade { id: number; program_id: number; name: string }
 interface Section { id: number; grade_id: number; name: string }
 
-type Tab = 'estudiantes' | 'matriculas'
+type Tab = 'estudiantes' | 'matriculas' | 'apoderados'
 
 const ESTADOS = ['activo', 'retirado', 'egresado', 'suspendido']
 const TIPO_DOC = ['dni', 'carnet', 'pasaporte', 'otros']
@@ -50,8 +50,8 @@ export default function Estudiantes() {
     <div>
       <h1>👩‍🎓 Estudiantes y Matrícula</h1>
       <p className="muted">
-        Registra a los estudiantes y matrícalos en el período académico
-        correspondiente.
+        Registra a los estudiantes, matrícalos en el período académico y
+        gestiona sus apoderados.
       </p>
 
       <div className="tabs">
@@ -61,10 +61,14 @@ export default function Estudiantes() {
         <button className={tab === 'matriculas' ? 'active' : ''} onClick={() => setTab('matriculas')}>
           🎫 Matrículas
         </button>
+        <button className={tab === 'apoderados' ? 'active' : ''} onClick={() => setTab('apoderados')}>
+          👪 Apoderados
+        </button>
       </div>
 
       {tab === 'estudiantes' && <EstudiantesTab isAdmin={isAdmin} />}
       {tab === 'matriculas' && <MatriculasTab isAdmin={isAdmin} />}
+      {tab === 'apoderados' && <ApoderadosTab isAdmin={isAdmin} />}
     </div>
   )
 }
@@ -496,5 +500,332 @@ function MatriculasTab({ isAdmin }: { isAdmin: boolean }) {
         </table>
       )}
     </div>
+  )
+}
+
+/* ── Apoderados ─────────────────────────────────────────────────── */
+interface Apoderado {
+  id: number
+  occupation: string | null
+  is_active: boolean
+  first_name: string
+  last_name: string
+  document_type: string
+  document_number: string
+  phone: string | null
+  email: string | null
+  username: string | null
+}
+
+interface Vinculo {
+  id: number
+  relationship: string
+  is_primary_contact: boolean
+  authorized_pickup: boolean
+  first_name: string
+  last_name: string
+  document_type: string
+  document_number: string
+  phone: string | null
+  email: string | null
+  username: string | null
+}
+
+function ApoderadosTab({ isAdmin }: { isAdmin: boolean }) {
+  const [students, setStudents] = useState<Student[]>([])
+  const [guardians, setGuardians] = useState<Apoderado[]>([])
+  const [links, setLinks] = useState<Vinculo[]>([])
+  const [studentId, setStudentId] = useState('')
+
+  const [form, setForm] = useState({
+    first_name: '',
+    last_name: '',
+    document_type: 'dni',
+    document_number: '',
+    phone: '',
+    email: '',
+    occupation: '',
+    create_account: true,
+    link_to_student: true,
+  })
+  const [linkForm, setLinkForm] = useState({
+    guardian_id: '',
+    relationship: 'representante',
+    is_primary_contact: true,
+    authorized_pickup: false,
+  })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [success, setSuccess] = useState('')
+
+  function loadLinks(id = studentId) {
+    if (!id) {
+      setLinks([])
+      return
+    }
+    api.get<Vinculo[]>(`/people/students/${id}/guardians`).then((res) => setLinks(res.data))
+  }
+
+  useEffect(() => {
+    api.get<Student[]>('/students').then((res) => {
+      setStudents(res.data)
+      if (res.data[0]) setStudentId(String(res.data[0].id))
+    })
+    api.get<Apoderado[]>('/people/guardians').then((res) => setGuardians(res.data))
+  }, [])
+
+  useEffect(() => {
+    loadLinks()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [studentId])
+
+  function update(field: keyof typeof form, value: string | boolean) {
+    setForm((f) => ({ ...f, [field]: value }))
+  }
+
+  async function handleNew(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    setSuccess('')
+    try {
+      await api.post('/people/guardians', {
+        ...form,
+        email: form.email || null,
+        phone: form.phone || null,
+        occupation: form.occupation || null,
+        student_id: form.link_to_student && studentId ? Number(studentId) : null,
+      })
+      setSuccess(`Apoderado ${form.first_name} ${form.last_name} registrado.`)
+      setForm({
+        first_name: '', last_name: '', document_type: 'dni', document_number: '',
+        phone: '', email: '', occupation: '', create_account: true, link_to_student: true,
+      })
+      const res = await api.get<Apoderado[]>('/people/guardians')
+      setGuardians(res.data)
+      loadLinks()
+    } catch (err: unknown) {
+      const e = err as { response?: { data?: { detail?: string } } }
+      setError(e.response?.data?.detail ?? 'Error al registrar el apoderado')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleLink(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    setSuccess('')
+    try {
+      await api.post(`/people/students/${studentId}/guardians`, {
+        guardian_id: Number(linkForm.guardian_id),
+        relationship: linkForm.relationship,
+        is_primary_contact: linkForm.is_primary_contact,
+        authorized_pickup: linkForm.authorized_pickup,
+      })
+      setSuccess('Apoderado vinculado al estudiante.')
+      loadLinks()
+      setLinkForm({ guardian_id: '', relationship: 'representante', is_primary_contact: true, authorized_pickup: false })
+    } catch (err: unknown) {
+      const e = err as { response?: { data?: { detail?: string } } }
+      setError(e.response?.data?.detail ?? 'Error al vincular el apoderado')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function unlink(guardianId: number) {
+    if (!confirm('¿Desvincular este apoderado del estudiante?')) return
+    await api.delete(`/people/students/${studentId}/guardians/${guardianId}`)
+    loadLinks()
+  }
+
+  return (
+    <div className="panel">
+      <div className="row space-between">
+        <h3>Apoderados del estudiante</h3>
+        <label>
+          Estudiante
+          <select value={studentId} onChange={(e) => setStudentId(e.target.value)}>
+            <option value="">Seleccionar…</option>
+            {students.map((s) => (
+              <option key={s.id} value={s.id}>{s.last_name}, {s.first_name}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      {links.length === 0 ? (
+        <p className="muted">Este estudiante aún no tiene apoderados vinculados.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Apoderado</th>
+              <th>Parentesco</th>
+              <th>Contacto principal</th>
+              <th>Autorizado a recoger</th>
+              {isAdmin && <th></th>}
+            </tr>
+          </thead>
+          <tbody>
+            {links.map((l) => (
+              <tr key={l.id}>
+                <td>
+                  <strong>{l.last_name}, {l.first_name}</strong>
+                  <div className="muted">{l.username ? `cuenta: ${l.username}` : 'sin cuenta'}</div>
+                </td>
+                <td>{l.relationship}</td>
+                <td>{l.is_primary_contact ? '✅ Sí' : '—'}</td>
+                <td>{l.authorized_pickup ? '✅ Sí' : '—'}</td>
+                {isAdmin && (
+                  <td>
+                    <button className="btn btn-ghost small-btn" onClick={() => unlink(l.id)}>Desvincular</button>
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      {isAdmin && (
+        <>
+          <form onSubmit={handleLink} className="form-grid card">
+            <h2 className="full">Vincular apoderado existente</h2>
+            <label className="full">
+              Apoderado *
+              <select
+                value={linkForm.guardian_id}
+                onChange={(e) => setLinkForm({ ...linkForm, guardian_id: e.target.value })}
+                required
+              >
+                <option value="">Seleccionar…</option>
+                {guardians
+                  .filter((g) => !links.some((l) => l.id === g.id))
+                  .map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.last_name}, {g.first_name} — {g.document_number}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label>
+              Parentesco
+              <input
+                value={linkForm.relationship}
+                onChange={(e) => setLinkForm({ ...linkForm, relationship: e.target.value })}
+              />
+            </label>
+            <label className="check full">
+              <input
+                type="checkbox"
+                checked={linkForm.is_primary_contact}
+                onChange={(e) => setLinkForm({ ...linkForm, is_primary_contact: e.target.checked })}
+              />
+              Contacto principal
+            </label>
+            <label className="check full">
+              <input
+                type="checkbox"
+                checked={linkForm.authorized_pickup}
+                onChange={(e) => setLinkForm({ ...linkForm, authorized_pickup: e.target.checked })}
+              />
+              Autorizado a recoger al estudiante
+            </label>
+            <button className="btn btn-primary full" disabled={busy}>Vincular apoderado</button>
+          </form>
+
+          <form onSubmit={handleNew} className="form-grid card">
+            <h2 className="full">Nuevo apoderado</h2>
+            <label>
+              Nombres *
+              <input value={form.first_name} onChange={(e) => update('first_name', e.target.value)} required />
+            </label>
+            <label>
+              Apellidos *
+              <input value={form.last_name} onChange={(e) => update('last_name', e.target.value)} required />
+            </label>
+            <label>
+              Tipo de documento
+              <select value={form.document_type} onChange={(e) => update('document_type', e.target.value)}>
+                {TIPO_DOC.map((d) => (
+                  <option key={d} value={d}>{d.toUpperCase()}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              N° de documento *
+              <input value={form.document_number} onChange={(e) => update('document_number', e.target.value)} required />
+            </label>
+            <label>
+              Teléfono
+              <input value={form.phone} onChange={(e) => update('phone', e.target.value)} />
+            </label>
+            <label>
+              Correo
+              <input type="email" value={form.email} onChange={(e) => update('email', e.target.value)} />
+            </label>
+            <label className="full">
+              Ocupación
+              <input value={form.occupation} onChange={(e) => update('occupation', e.target.value)} />
+            </label>
+            <label className="check full">
+              <input
+                type="checkbox"
+                checked={form.link_to_student}
+                onChange={(e) => update('link_to_student', e.target.checked)}
+              />
+              Vincular al estudiante seleccionado
+            </label>
+            <label className="check full">
+              <input
+                type="checkbox"
+                checked={form.create_account}
+                onChange={(e) => update('create_account', e.target.checked)}
+              />
+              Crear cuenta de usuario (usuario: documento, clave: 123456)
+            </label>
+            {error && <p className="error full">{error}</p>}
+            {success && <p className="ok full">{success}</p>}
+            <button className="btn btn-primary full" disabled={busy}>
+              {busy ? 'Guardando…' : 'Registrar apoderado'}
+            </button>
+          </form>
+        </>
+      )}
+
+      <div className="row space-between">
+        <h3>Apoderados registrados</h3>
+        <span className="muted">{guardians.length} registros</span>
+      </div>
+      {guardians.length === 0 ? (
+        <p className="muted">Aún no hay apoderados registrados.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Apoderado</th>
+              <th>Documento</th>
+              <th>Ocupación</th>
+              <th>Contacto</th>
+              <th>Cuenta</th>
+            </tr>
+          </thead>
+          <tbody>
+            {guardians.map((g) => (
+              <tr key={g.id}>
+                <td><strong>{g.last_name}, {g.first_name}</strong></td>
+                <td>{g.document_type.toUpperCase()}: {g.document_number}</td>
+                <td>{g.occupation ?? '—'}</td>
+                <td>{g.email ?? g.phone ?? '—'}</td>
+                <td>{g.username ?? '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      </div>
   )
 }

@@ -5,6 +5,7 @@ const MODULES = [
   { to: '/', label: 'Inicio', end: true },
   { to: '/institucion', label: 'Institución' },
   { to: '/academico', label: 'Académico' },
+  { to: '/docentes', label: 'Docentes', adminOnly: true },
   { to: '/estudiantes', label: 'Estudiantes' },
   { to: '/notas', label: 'Notas' },
   { to: '/asistencia', label: 'Asistencia' },

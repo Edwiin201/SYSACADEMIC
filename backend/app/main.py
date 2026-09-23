@@ -16,6 +16,8 @@ from app.modules.academics.routes import router as academics_router
 from app.modules.attendance.routes import router as attendance_router
 from app.modules.grades.routes import router as grades_router
 from app.modules.payments.routes import router as payments_router
+from app.modules.people.routes import router as people_router
+from app.modules.people.seed import backfill_personas
 from app.modules.schedules.routes import router as schedules_router
 from app.modules.students.routes import router as students_router
 from app.modules.institutions.models import Institution
@@ -39,7 +41,6 @@ def seed_admin() -> None:
                 email="admin@sysacademic.edu",
                 full_name="Administrador del Sistema",
                 hashed_password=hash_password("admin123"),
-                role="admin",
                 role_id=superadmin.id if superadmin else None,
                 institution_id=None,  # SUPERADMIN global
             )
@@ -81,6 +82,8 @@ async def lifespan(app: FastAPI):
     # 3) Semillas RBAC: roles/permisos, vinculacion de usuarios y admin inicial
     seed_roles_permisos()
     backfill_user_rbac()
+    # 4) Fase B: personas, docentes y apoderados vinculados desde datos actuales
+    backfill_personas()
     seed_admin()
     seed_institution()
     yield
@@ -106,6 +109,7 @@ app.include_router(auth_router, prefix="/api")
 app.include_router(institutions_router, prefix="/api")
 app.include_router(academics_router, prefix="/api")
 app.include_router(students_router, prefix="/api")
+app.include_router(people_router, prefix="/api")
 app.include_router(grades_router, prefix="/api")
 app.include_router(attendance_router, prefix="/api")
 app.include_router(schedules_router, prefix="/api")

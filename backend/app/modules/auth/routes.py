@@ -65,7 +65,6 @@ def create_user(
         email=data.email,
         full_name=data.full_name,
         hashed_password=hash_password(data.password),
-        role=data.role,
         role_id=rol.id if rol else None,
         institution_id=None if data.role == "admin" else (institucion.id if institucion else None),
     )

@@ -10,8 +10,10 @@ from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
 from app.core.security import hash_password
 from app.modules.academics.models import AcademicProgram, GradeLevel, Section
-from app.modules.auth.models import User
+from app.modules.auth.models import Role, User
+from app.modules.auth.seed import codigo_para_usuario
 from app.modules.institutions.models import AcademicPeriod, Institution
+from app.modules.people.services import obtener_o_crear_persona
 from app.modules.students.models import Enrollment, Student
 from app.modules.students.schemas import (
     EnrollmentCreate,
@@ -57,9 +59,10 @@ def _crear_cuenta(
     password: str,
     full_name: str,
     email: str | None,
-    role: str,
+    role_legacy: str,
+    institution_id: int | None,
 ) -> int:
-    """Crea la cuenta de usuario y devuelve su id."""
+    """Crea la cuenta de usuario (rol RBAC derivado) y devuelve su id."""
     existing = db.scalar(select(User).where(User.username == username))
     if existing:
         raise HTTPException(
@@ -67,12 +70,15 @@ def _crear_cuenta(
             f"Ya existe un usuario con el identificador '{username}'. "
             "No se creó la cuenta automática.",
         )
+    codigo = codigo_para_usuario(role_legacy)
+    rol = db.scalar(select(Role).where(Role.code == codigo))
     user = User(
         username=username,
         email=email or f"{username}@sysacademic.edu",
         full_name=full_name,
         hashed_password=hash_password(password),
-        role=role,
+        role_id=rol.id if rol else None,
+        institution_id=institution_id,
     )
     db.add(user)
     db.flush()
@@ -122,16 +128,32 @@ def create_student(
         )
 
     payload = data.model_dump(exclude={"create_account"})
+    persona = obtener_o_crear_persona(
+        db,
+        document_type=data.document_type,
+        document_number=data.document_number,
+        first_name=data.first_name,
+        last_name=data.last_name,
+        birth_date=data.birth_date,
+        gender=data.gender,
+        phone=data.phone,
+        email=str(data.email) if data.email else None,
+        address=data.address,
+    )
+    payload["person_id"] = persona.id
     if data.create_account:
         username = f"{data.document_type}.{data.document_number}"
-        payload["user_id"] = _crear_cuenta(
+        user_id = _crear_cuenta(
             db=db,
             username=username.lower(),
             password="123456",
             full_name=f"{data.first_name} {data.last_name}".strip(),
             email=str(data.email) if data.email else None,
-            role="estudiante",
+            role_legacy="estudiante",
+            institution_id=institution.id,
         )
+        db.get(User, user_id).person_id = persona.id
+        payload["user_id"] = user_id
 
     student = Student(institution_id=institution.id, **payload)
     db.add(student)

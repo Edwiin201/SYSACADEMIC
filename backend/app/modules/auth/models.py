@@ -6,6 +6,16 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 
+# Mapeo rol RBAC -> rol legacy de la app (compatibilidad con el frontend).
+# El SUPERADMIN y el administrador institucional se ven como "admin".
+CODIGO_A_ROLE_LEGACY = {
+    "SUPERADMIN": "admin",
+    "ADMIN_INSTITUCION": "admin",
+    "DOCENTE": "docente",
+    "ESTUDIANTE": "estudiante",
+    "APODERADO": "representante",
+}
+
 
 class Role(Base):
     """Rol del sistema: SUPERADMIN, ADMIN_INSTITUCION, DOCENTE, ESTUDIANTE, APODERADO."""
@@ -60,6 +70,9 @@ class User(Base):
     institution_id: Mapped[int | None] = mapped_column(
         ForeignKey("institutions.id", ondelete="RESTRICT"), index=True
     )
+    person_id: Mapped[int | None] = mapped_column(
+        ForeignKey("persons.id", ondelete="RESTRICT"), unique=True
+    )
     role_id: Mapped[int | None] = mapped_column(
         ForeignKey("roles.id", ondelete="RESTRICT"), index=True
     )
@@ -67,15 +80,18 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(120), unique=True, index=True)
     full_name: Mapped[str] = mapped_column(String(150))
     hashed_password: Mapped[str] = mapped_column(String(255))
-    # Rol legacy para compatibilidad con el frontend (admin, docente,
-    # estudiante, representante). Es un espejo del rol RBAC (role_id).
-    role: Mapped[str] = mapped_column(String(30), index=True, default="estudiante")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
 
     role_obj: Mapped[Role | None] = relationship()
+
+    @property
+    def role(self) -> str:
+        """Rol legacy derivado del rol RBAC (compatibilidad con el frontend)."""
+        code = self.role_obj.code if self.role_obj else None
+        return CODIGO_A_ROLE_LEGACY.get(code or "", "estudiante")
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<User {self.username} ({self.role})>"
