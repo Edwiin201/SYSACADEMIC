@@ -10,6 +10,12 @@ node_modules/
 dist/
 dist-ssr/
 
+# Artefactos de compilación TypeScript
+*.tsbuildinfo
+frontend/vite.config.js
+frontend/vite.config.d.ts
+frontend/tsconfig.node.tsbuildinfo
+
 # Editor
 .vscode/
 .idea/
