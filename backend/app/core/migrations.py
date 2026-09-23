@@ -23,6 +23,8 @@ ALTER_COLUMNS = [
     "ALTER TABLE students ADD COLUMN IF NOT EXISTS person_id BIGINT",
     # Fase C - Malla curricular: la matrícula puede apuntar a un salón
     "ALTER TABLE enrollments ADD COLUMN IF NOT EXISTS salon_id BIGINT",
+    # Fase E - Horarios: la clase cuelga de una asignación docente
+    "ALTER TABLE schedules ADD COLUMN IF NOT EXISTS assignment_id BIGINT",
     # Fase B - el rol legacy se elimina (ahora deriva del rol RBAC)
     "ALTER TABLE users DROP COLUMN IF EXISTS role",
 ]
@@ -53,6 +55,12 @@ ALTER_FKS = [
         "fk_enrollments_salon_id",
         "ALTER TABLE enrollments ADD CONSTRAINT fk_enrollments_salon_id "
         "FOREIGN KEY (salon_id) REFERENCES salons(id) ON DELETE RESTRICT",
+    ),
+    (
+        "fk_schedules_assignment_id",
+        "ALTER TABLE schedules ADD CONSTRAINT fk_schedules_assignment_id "
+        "FOREIGN KEY (assignment_id) REFERENCES teacher_assignments(id) "
+        "ON DELETE SET NULL",
     ),
 ]
 

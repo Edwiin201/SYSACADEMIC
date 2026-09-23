@@ -11,6 +11,10 @@ class ScheduleCreate(BaseModel):
     grade_id: int
     section_id: int | None = None
     subject_id: int
+    # Fase E: docente y salón se resuelven en una asignación docente.
+    teacher_id: int | None = None
+    salon_id: int | None = None
+    # Legacy: id de usuario docente (se mantiene por compatibilidad).
     teacher_user_id: int | None = None
     day_of_week: str
     start_time: time

@@ -6,6 +6,13 @@ interface Program { id: number; name: string }
 interface Grade { id: number; program_id: number; name: string }
 interface Section { id: number; grade_id: number; name: string }
 interface Subject { id: number; name: string; code: string | null }
+interface Teacher { id: number; code: string; first_name: string; last_name: string }
+interface Salon {
+  id: number
+  period_name: string
+  grade_name: string
+  section_name: string | null
+}
 interface Schedule {
   id: number
   program_id: number
@@ -13,6 +20,11 @@ interface Schedule {
   section_id: number | null
   subject_id: number
   teacher_user_id: number | null
+  teacher_id: number | null
+  teacher_name: string | null
+  assignment_id: number | null
+  salon_id: number | null
+  salon_name: string | null
   day_of_week: string
   start_time: string
   end_time: string
@@ -36,6 +48,8 @@ export default function Horarios() {
   const [grades, setGrades] = useState<Grade[]>([])
   const [sections, setSections] = useState<Section[]>([])
   const [subjects, setSubjects] = useState<Subject[]>([])
+  const [teachers, setTeachers] = useState<Teacher[]>([])
+  const [salons, setSalons] = useState<Salon[]>([])
   const [schedules, setSchedules] = useState<Schedule[]>([])
 
   const [filters, setFilters] = useState({
@@ -45,7 +59,8 @@ export default function Horarios() {
   })
   const [form, setForm] = useState({
     subject_id: '',
-    teacher_user_id: '',
+    teacher_id: '',
+    salon_id: '',
     day_of_week: 'lunes',
     start_time: '07:00',
     end_time: '07:45',
@@ -80,7 +95,14 @@ export default function Horarios() {
       setSections(res.data)
       setFilters((f) => ({ ...f, section_id: res.data[0] ? String(res.data[0].id) : '' }))
     })
+    api.get<Salon[]>('/academic/salons', { params: { grade_id: filters.grade_id } }).then((res) => {
+      setSalons(res.data)
+    })
   }, [filters.grade_id])
+
+  useEffect(() => {
+    api.get<Teacher[]>('/people/docentes').then((res) => setTeachers(res.data))
+  }, [])
 
   useEffect(() => {
     if (!filters.program_id || !filters.grade_id) return
@@ -96,6 +118,8 @@ export default function Horarios() {
   }, [filters.program_id, filters.grade_id, filters.section_id])
 
   const subjectName = (id: number) => subjects.find((s) => s.id === id)?.name ?? '—'
+  const salonLabel = (s: Salon) =>
+    [s.period_name, s.grade_name, s.section_name].filter(Boolean).join(' · ')
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
@@ -108,7 +132,8 @@ export default function Horarios() {
         grade_id: Number(filters.grade_id),
         section_id: filters.section_id ? Number(filters.section_id) : null,
         subject_id: Number(form.subject_id),
-        teacher_user_id: form.teacher_user_id ? Number(form.teacher_user_id) : null,
+        teacher_id: form.teacher_id ? Number(form.teacher_id) : null,
+        salon_id: form.salon_id ? Number(form.salon_id) : null,
         day_of_week: form.day_of_week,
         start_time: form.start_time,
         end_time: form.end_time,
@@ -154,7 +179,8 @@ export default function Horarios() {
       <h1>🗓️ Horarios</h1>
       <p className="muted">
         Asigna materias a días y horas por curso para construir la parrilla
-        semanal.
+        semanal. Cada clase puede asignar un docente (por asignación) y un
+        salón.
       </p>
 
       <div className="card form-grid">
@@ -206,6 +232,34 @@ export default function Horarios() {
             >
               {subjects.map((s) => (
                 <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Docente (asignación)
+            <select
+              value={form.teacher_id}
+              onChange={(e) => setForm({ ...form, teacher_id: e.target.value })}
+            >
+              <option value="">— Sin docente —</option>
+              {teachers.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.first_name} {t.last_name} ({t.code})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Salón
+            <select
+              value={form.salon_id}
+              onChange={(e) => setForm({ ...form, salon_id: e.target.value })}
+            >
+              <option value="">— Sin salón —</option>
+              {salons.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {salonLabel(s)}
+                </option>
               ))}
             </select>
           </label>
@@ -281,6 +335,8 @@ export default function Horarios() {
                     <div key={s.id} className="schedule-chip">
                       <strong>{s.start_time.slice(0, 5)}–{s.end_time.slice(0, 5)}</strong>
                       <div>{subjectName(s.subject_id)}</div>
+                      {s.teacher_name && <small>👨‍🏫 {s.teacher_name}</small>}
+                      {s.salon_name && <small>🏫 {s.salon_name}</small>}
                       {s.classroom && <small>📌 {s.classroom}</small>}
                       {isAdmin && (
                         <button

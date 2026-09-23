@@ -14,11 +14,13 @@ from app.modules.auth.routes import router as auth_router
 from app.modules.auth.seed import backfill_user_rbac, seed_roles_permisos
 from app.modules.academics.routes import router as academics_router
 from app.modules.attendance.routes import router as attendance_router
+from app.modules.attendance.seed import backfill_sesiones
 from app.modules.grades.routes import router as grades_router
 from app.modules.payments.routes import router as payments_router
 from app.modules.people.routes import router as people_router
 from app.modules.people.seed import backfill_personas
 from app.modules.schedules.routes import router as schedules_router
+from app.modules.schedules.seed import backfill_asignaciones
 from app.modules.students.routes import router as students_router
 from app.modules.institutions.models import Institution
 from app.modules.institutions.routes import router as institutions_router
@@ -84,6 +86,9 @@ async def lifespan(app: FastAPI):
     backfill_user_rbac()
     # 4) Fase B: personas, docentes y apoderados vinculados desde datos actuales
     backfill_personas()
+    # 5) Fase E: asignaciones docentes y asistencia legacy migrada a sesiones
+    backfill_asignaciones()
+    backfill_sesiones()
     seed_admin()
     seed_institution()
     yield

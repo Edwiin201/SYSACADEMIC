@@ -100,7 +100,7 @@ está en [`PLAN_MIGRACION.md`](./PLAN_MIGRACION.md).
 | B | Personas, docentes y apoderados (tablas `persons`, `teachers`, `guardians`, `student_guardians`; `users.role` → rol derivado del RBAC) | ✅ Implementado |
 | C | Malla curricular, salones y aulas (tablas `study_plans`, `study_plan_courses`, `classrooms`, `salons`; `enrollments.salon_id`) | ✅ Implementado |
 | D | Matrícula por cursos y lista de espera (tablas `enrollment_courses`, `salon_waitlist`; flujo `sp_solicitar_matricula` con cupo/cola) | ✅ Implementado |
-| E | Asignaciones docentes, sesiones y asistencia por sesión | ⏳ Pendiente |
+| E | Asignaciones docentes, sesiones y asistencia por sesión (tablas `teacher_assignments`, `class_sessions`, `student_attendance`; `schedules.assignment_id`; docentes solo en sus asignaciones) | ✅ Implementado |
 | F | Subperiodos, evaluaciones y notas ponderadas | ⏳ Pendiente |
 | G | Cuentas por cobrar, pagos y amortización | ⏳ Pendiente |
 | H | Becas, egreso, configuración y auditoría | ⏳ Pendiente |

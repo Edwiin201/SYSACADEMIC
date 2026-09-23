@@ -199,23 +199,36 @@ limpio; tablas y filas confirmadas en PostgreSQL.
 
 ---
 
-### Fase E — Asignaciones docentes, horarios y sesiones
-**BD:** tablas nuevas `asignaciones_docentes`, `sesiones_clase`. Alter a `schedules`
-para agregar `asignacion_id` (nullable). Nueva tabla `asistencias_estudiantes`.
+### Fase E — Asignaciones docentes, horarios y sesiones ✅ *(implementada)*
 
-**Backend:** al crear un horario se crea (o reusa) la **asignación** período+docente+
-curso+salón, y el horario cuelga de ella. Migración: los horarios actuales se agrupan
-por (período, docente, curso, grado/sección) → asignaciones (reusando `teacher_user_id`,
-que se reemplaza por `docente_id`). Reescritura del módulo Asistencia: registrar
-asistencia crea la sesión (upsert por asignación+fecha+hora) y las asistencias por
-(estudiante de la matrícula), validando que el estudiante pertenezca al salón del
-curso (misma regla que el trigger `fn_validar_asistencia_estudiante`).
+**BD:** tablas nuevas `teacher_assignments` (`asignaciones_docentes`), `class_sessions`
+(`sesiones_clase`) y `student_attendance` (`asistencias_estudiantes`). Alter a `schedules`
+para agregar `assignment_id` (nullable, FK `ON DELETE SET NULL`).
 
-**Frontend:** la UI de horario semanal y de asistencia **no cambia** (solo cambia el
-backend); gana "Docente" seleccionado por asignación y aula física opcional.
+**Backend:** al crear/editar un horario se resuelve (o crea) la **asignación**
+docente+materia+grupo+salón (`find_or_create_assignment`) y el horario cuelga de ella.
+Migración `backfill_asignaciones`: los horarios existentes quedan enlazados a su
+asignación (reusando `teacher_user_id` → `teacher_id`; los demo quedan sin docente).
+Reescritura del módulo Asistencia: registrar asistencia crea (upsert) la **sesión** de la
+asignación en la fecha y una asistencia por estudiante de la matrícula, validando que el
+estudiante pertenezca al salón de la sesión (misma regla que el trigger
+`fn_validar_asistencia_estudiante`). Sin `assignment_id` se usa la **sesión genérica** del
+(salón, fecha) — el flujo legacy de la UI se conserva; una sesión genérica sin salón
+agrupa grupos que mezclan salones. Los docentes solo registran en **sus** asignaciones
+(403 si intentan otra) o en grupos que cubren con alguna asignación activa. La asistencia
+legacy se migra a una sesión genérica y queda visible (`backfill_sesiones`).
 
-**Verificación:** asistencia registrada por fecha+curso sigue funcionando; un docente
-solo puede registrar en sus asignaciones (403 si intenta otra).
+**Frontend:** la UI de asistencia **no cambia**; el módulo Horarios gana "Docente"
+(seleccionado por asignación) y "Salón", y muestra docente/salón en cada clase.
+
+**Verificación:** asistencia por fecha+sistema de grupo sigue funcionando (admin y
+docente con asignación); un docente recibe 403 al registrar en asignación ajena, en un
+grupo que no cubre y al eliminar registros de sesiones ajenas.
+
+**Nota:** `period_id` en `teacher_assignments` es opcional porque los horarios semanales
+son plantillas reutilizables entre períodos; el período real de cada sesión lo aporta la
+matrícula del estudiante. El índice parcial `uq_session_generic_date`
+(`WHERE assignment_id IS NULL`) garantiza una sesión genérica por (salón, fecha).
 
 ---
 

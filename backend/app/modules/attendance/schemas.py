@@ -22,6 +22,9 @@ class AttendanceItem(BaseModel):
 class AttendanceBulkCreate(BaseModel):
     date: date
     items: list[AttendanceItem] = Field(min_length=1)
+    # Fase E: asignación docente de la sesión. Sin él se usa la sesión
+    # "genérica" del salón del grupo (comportamiento legacy).
+    assignment_id: int | None = None
 
 
 class AttendanceRead(BaseModel):
