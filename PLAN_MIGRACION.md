@@ -166,20 +166,36 @@ PostgreSQL.
 
 ---
 
-### Fase D — Matrícula por cursos y lista de espera
-**BD:** tablas nuevas `matricula_cursos`, `salon_lista_espera`.
+### Fase D — Matrícula por cursos y lista de espera ✅ *(implementada)*
+**BD (implementado):** tablas nuevas `enrollment_courses` (`matricula_cursos`,
+`UNIQUE (enrollment_id, subject_id)`) y `salon_waitlist` (`salon_lista_espera`,
+`UNIQUE (salon_id, student_id)`, `position` indexada, estado
+esperando/admitido/retirado).
 
-**Backend:** el servicio de matrícula se convierte en el equivalente Python de
-`sp_solicitar_matricula`: valida salón activo del período, rechaza doble matrícula,
-computa ocupación vs capacidad; si hay cupo crea la matrícula y **puebla los cursos
-obligatorios** del plan (`plan_estudio_cursos` → `matricula_cursos`); si no, inserta
-en la cola con posición = MAX+1 (con bloqueo/FOR UPDATE, igual que el script).
+**Backend (implementado):** `POST /students/enrollments` con `salon_id` equivale a
+`sp_solicitar_matricula`: bloquea el salón (`SELECT … FOR UPDATE`), valida salón
+activo del período (400 si no), rechaza doble matrícula y duplicado en cola (409),
+computa ocupación (matrículas activas del salón) vs capacidad; **con cupo** crea la
+matrícula y puebla los cursos **obligatorios** del plan del programa
+(`study_plan_courses` → `enrollment_courses`, con créditos heredados/explícitos);
+**sin cupo** no crea matrícula e inserta en la cola con posición = MAX+1 (mismo
+mensaje que el script). Sin `salon_id` **no cambia** el comportamiento histórico.
+La respuesta ahora es `{created, enrollment (con cursos), waitlist, message}`.
+Nuevos endpoints: `GET /students/waitlist` (filtro por salón, nombres resueltos) y
+`DELETE /students/waitlist/{id}` (retirar de la cola). El listado de salones incluye
+`occupancy` (cupo ocupado).
 
-**Frontend:** al matricular se elige salón y se muestra el resumen de cursos
-inscritos; sección "Lista de espera" en Estudiantes.
+**Frontend (implementado):** Matrículas (Estudiantes) muestra el **resumen de cursos
+inscritos** del plan tras matricular con salón, la ocupación en el selector
+(`ocupados/capacidad`) y, si el salón está lleno, aviso de cola con posición;
+nueva pestaña **Lista de espera** (filtro por salón, posición, estado, retirar).
+Salones (Académico) muestra ocupación `ocupados/capacidad` con badge "Lleno".
 
-**Verificación:** matricular en un salón lleno encola sin error; matricular con cupo
-genera los cursos del plan.
+**Verificación (implementado):** matrícula con cupo crea 2 cursos del plan
+(2026-II); matrícula en salón lleno (cap. 1) encola en posición #1 sin matrícula y
+sin error; reintento → 409; ocupación 1/1; retirar de la cola funciona; matrícula
+sin salón conserva el flujo histórico (0 cursos); salón inactivo → 400; `tsc -b`
+limpio; tablas y filas confirmadas en PostgreSQL.
 
 ---
 

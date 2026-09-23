@@ -44,9 +44,36 @@ interface SalonOpt {
   classroom_name: string | null
   shift: string | null
   capacity: number
+  occupancy: number
+}
+interface EnrollmentCourseView {
+  id: number
+  subject_id: number
+  subject_name: string
+  credits: number
+  is_required: boolean
+}
+interface EnrollmentDetail extends Enrollment {
+  courses: EnrollmentCourseView[]
+}
+interface EnrollResponse {
+  created: boolean
+  message: string
+  enrollment: EnrollmentDetail | null
+  waitlist: { id: number; salon_id: number; student_id: number; position: number; status: string } | null
+}
+interface WaitlistEntry {
+  id: number
+  salon_id: number
+  salon_name: string
+  student_id: number
+  student_name: string
+  position: number
+  status: string
+  requested_at: string
 }
 
-type Tab = 'estudiantes' | 'matriculas' | 'apoderados'
+type Tab = 'estudiantes' | 'matriculas' | 'apoderados' | 'espera'
 
 const ESTADOS = ['activo', 'retirado', 'egresado', 'suspendido']
 const TIPO_DOC = ['dni', 'carnet', 'pasaporte', 'otros']
@@ -74,11 +101,15 @@ export default function Estudiantes() {
         <button className={tab === 'apoderados' ? 'active' : ''} onClick={() => setTab('apoderados')}>
           👪 Apoderados
         </button>
+        <button className={tab === 'espera' ? 'active' : ''} onClick={() => setTab('espera')}>
+          ⏳ Lista de espera
+        </button>
       </div>
 
       {tab === 'estudiantes' && <EstudiantesTab isAdmin={isAdmin} />}
       {tab === 'matriculas' && <MatriculasTab isAdmin={isAdmin} />}
       {tab === 'apoderados' && <ApoderadosTab isAdmin={isAdmin} />}
+      {tab === 'espera' && <WaitlistTab isAdmin={isAdmin} />}
     </div>
   )
 }
@@ -384,13 +415,17 @@ function MatriculasTab({ isAdmin }: { isAdmin: boolean }) {
   const resourceName = (list: { id: number; name: string }[], id: number | null) =>
     list.find((x) => x.id === id)?.name ?? '—'
 
+  const [lastEnrollment, setLastEnrollment] = useState<EnrollmentDetail | null>(null)
+  const [notice, setNotice] = useState('')
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setBusy(true)
     setError('')
     setSuccess('')
+    setNotice('')
     try {
-      await api.post('/students/enrollments', {
+      const res = await api.post<EnrollResponse>('/students/enrollments', {
         student_id: Number(form.student_id),
         period_id: Number(form.period_id),
         program_id: Number(form.program_id),
@@ -399,7 +434,21 @@ function MatriculasTab({ isAdmin }: { isAdmin: boolean }) {
         salon_id: form.salon_id ? Number(form.salon_id) : null,
         status: form.status,
       })
-      setSuccess('Matrícula creada correctamente.')
+      if (res.data.created && res.data.enrollment) {
+        setLastEnrollment(res.data.enrollment)
+        const n = res.data.enrollment.courses?.length ?? 0
+        setSuccess(
+          n > 0
+            ? `Matrícula creada con ${n} curso${n === 1 ? '' : 's'} del plan de estudios.`
+            : 'Matrícula creada correctamente.'
+        )
+      } else if (res.data.created) {
+        setLastEnrollment(null)
+        setSuccess('Matrícula creada correctamente.')
+      } else {
+        setLastEnrollment(null)
+        setNotice(`⏳ ${res.data.message}`)
+      }
       loadEnrollments()
     } catch (err: unknown) {
       const e = err as { response?: { data?: { detail?: string } } }
@@ -478,7 +527,7 @@ function MatriculasTab({ isAdmin }: { isAdmin: boolean }) {
               {salons.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.period_name} · {s.grade_name}
-                  {s.section_name ? ` · ${s.section_name}` : ''} ({s.capacity} cupos)
+                  {s.section_name ? ` · ${s.section_name}` : ''} ({s.occupancy}/{s.capacity} cupos)
                 </option>
               ))}
             </select>
@@ -492,11 +541,36 @@ function MatriculasTab({ isAdmin }: { isAdmin: boolean }) {
             </select>
           </label>
           {error && <p className="error full">{error}</p>}
+          {notice && <p className="warn full">{notice}</p>}
           {success && <p className="ok full">{success}</p>}
           <button className="btn btn-primary full" disabled={busy}>
             {busy ? 'Matriculando…' : 'Registrar matrícula'}
           </button>
         </form>
+      )}
+
+      {lastEnrollment && lastEnrollment.courses.length > 0 && (
+        <div className="card">
+          <h4>📚 Cursos inscritos ({lastEnrollment.courses.length})</h4>
+          <table>
+            <thead>
+              <tr>
+                <th>Curso</th>
+                <th>Créditos</th>
+                <th>Tipo</th>
+              </tr>
+            </thead>
+            <tbody>
+              {lastEnrollment.courses.map((c) => (
+                <tr key={c.id}>
+                  <td>{c.subject_name}</td>
+                  <td>{c.credits}</td>
+                  <td>{c.is_required ? 'Obligatorio' : 'Electivo'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
 
       <h3>Matrículas registradas</h3>
@@ -885,5 +959,99 @@ function ApoderadosTab({ isAdmin }: { isAdmin: boolean }) {
         </table>
       )}
       </div>
+  )
+}
+
+/* ── Lista de espera (Fase D) ───────────────────────────────────── */
+function WaitlistTab({ isAdmin }: { isAdmin: boolean }) {
+  const [salons, setSalons] = useState<SalonOpt[]>([])
+  const [salonId, setSalonId] = useState('')
+  const [items, setItems] = useState<WaitlistEntry[]>([])
+
+  useEffect(() => {
+    api.get<SalonOpt[]>('/academic/salons').then((res) => {
+      setSalons(res.data)
+      if (res.data[0] && !salonId) setSalonId(String(res.data[0].id))
+    })
+  }, [])
+
+  function load(sid: string) {
+    api
+      .get<WaitlistEntry[]>('/students/waitlist', {
+        params: sid ? { salon_id: sid } : {},
+      })
+      .then((res) => setItems(res.data))
+  }
+
+  useEffect(() => {
+    load(salonId)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [salonId])
+
+  async function withdraw(id: number) {
+    if (!confirm('¿Retirar al estudiante de la lista de espera?')) return
+    await api.delete(`/students/waitlist/${id}`)
+    load(salonId)
+  }
+
+  const statusLabel = (s: string) =>
+    s === 'esperando' ? 'Esperando cupo' : s === 'admitido' ? 'Admitido' : 'Retirado'
+
+  return (
+    <div className="panel">
+      <p className="muted">
+        Cuando un salón está lleno, la matrícula se registra aquí con su posición en
+        la cola. Al liberarse un cupo (matrícula retirada o finalizada), el primer
+        estudiante de la lista puede ser admitido.
+      </p>
+      <label className="select-filter">
+        Salón
+        <select value={salonId} onChange={(e) => setSalonId(e.target.value)}>
+          <option value="">— Todos los salones —</option>
+          {salons.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.period_name} · {s.grade_name}
+              {s.section_name ? ` · ${s.section_name}` : ''} ({s.occupancy}/{s.capacity})
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <h3>Lista de espera</h3>
+      {items.length === 0 ? (
+        <p className="muted">No hay estudiantes en lista de espera para la selección.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Posición</th>
+              <th>Estudiante</th>
+              <th>Salón</th>
+              <th>Estado</th>
+              <th>Solicitado</th>
+              {isAdmin && <th></th>}
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((w) => (
+              <tr key={w.id}>
+                <td><strong>#{w.position}</strong></td>
+                <td>{w.student_name}</td>
+                <td>{w.salon_name}</td>
+                <td>{statusLabel(w.status)}</td>
+                <td>{new Date(w.requested_at).toLocaleString()}</td>
+                {isAdmin && (
+                  <td>
+                    <button className="btn btn-ghost small-btn" onClick={() => withdraw(w.id)}>
+                      Retirar
+                    </button>
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
   )
 }

@@ -3,7 +3,7 @@
 Lectura: cualquier usuario autenticado. Escritura: solo administradores.
 """
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -36,6 +36,7 @@ from app.modules.academics.schemas import (
 )
 from app.modules.auth.models import User
 from app.modules.institutions.models import AcademicPeriod, Institution
+from app.modules.students.models import Enrollment
 
 router = APIRouter(prefix="/academic", tags=["Estructura académica"])
 
@@ -137,6 +138,12 @@ def _salon_dict(db: Session, salon: Salon) -> dict:
     section = db.get(Section, salon.section_id) if salon.section_id else None
     room = db.get(Classroom, salon.classroom_id) if salon.classroom_id else None
     program = db.get(AcademicProgram, grade.program_id) if grade else None
+    ocupacion = db.scalar(
+        select(func.count(Enrollment.id)).where(
+            Enrollment.salon_id == salon.id,
+            Enrollment.status == "activo",
+        )
+    ) or 0
     return {
         "id": salon.id,
         "institution_id": salon.institution_id,
@@ -152,6 +159,7 @@ def _salon_dict(db: Session, salon: Salon) -> dict:
         "classroom_name": room.name if room else None,
         "shift": salon.shift,
         "capacity": salon.capacity,
+        "occupancy": ocupacion,
         "is_active": salon.is_active,
         "created_at": salon.created_at,
     }

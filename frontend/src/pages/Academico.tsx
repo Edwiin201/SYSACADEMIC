@@ -91,6 +91,7 @@ interface Salon {
   classroom_name: string | null
   shift: string | null
   capacity: number
+  occupancy: number
   is_active: boolean
 }
 
@@ -1112,7 +1113,9 @@ function SalonesTab({ isAdmin, esUniversidad }: { isAdmin: boolean; esUniversida
               <th>Sección</th>
               <th>Turno</th>
               <th>Aula</th>
-              <th>Capacidad</th>
+              <th>
+                {items.some((s) => s.capacity > 0) ? 'Ocupación' : 'Capacidad'}
+              </th>
               {isAdmin && <th></th>}
             </tr>
           </thead>
@@ -1124,7 +1127,16 @@ function SalonesTab({ isAdmin, esUniversidad }: { isAdmin: boolean; esUniversida
                 <td>{s.section_name ?? '—'}</td>
                 <td>{shiftLabel(s.shift)}</td>
                 <td>{s.classroom_name ?? '—'}</td>
-                <td>{s.capacity}</td>
+                <td>
+                  {s.occupancy > 0 ? (
+                    <span>
+                      <strong>{s.occupancy}</strong>/{s.capacity}
+                      {s.occupancy >= s.capacity && <span className="badge badge-warn"> Lleno</span>}
+                    </span>
+                  ) : (
+                    `0/${s.capacity}`
+                  )}
+                </td>
                 {isAdmin && (
                   <td>
                     <button className="btn btn-ghost small-btn" onClick={() => remove(s.id)}>Eliminar</button>
