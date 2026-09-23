@@ -11,6 +11,7 @@ from app.core.security import hash_password
 from app.modules.auth.models import User
 from app.modules.auth.routes import router as auth_router
 from app.modules.academics.routes import router as academics_router
+from app.modules.students.routes import router as students_router
 from app.modules.institutions.models import Institution
 from app.modules.institutions.routes import router as institutions_router
 
@@ -88,6 +89,7 @@ app.add_middleware(
 app.include_router(auth_router, prefix="/api")
 app.include_router(institutions_router, prefix="/api")
 app.include_router(academics_router, prefix="/api")
+app.include_router(students_router, prefix="/api")
 
 
 @app.get("/", include_in_schema=False)

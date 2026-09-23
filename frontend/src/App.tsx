@@ -6,6 +6,7 @@ import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import Institucion from './pages/Institucion'
 import Academico from './pages/Academico'
+import Estudiantes from './pages/Estudiantes'
 import ModuloEnConstruccion from './pages/ModuloEnConstruccion'
 
 export default function App() {
@@ -21,10 +22,7 @@ export default function App() {
           <Route path="/" element={<Dashboard />} />
           <Route path="/institucion" element={<Institucion />} />
           <Route path="/academico" element={<Academico />} />
-          <Route
-            path="/estudiantes"
-            element={<ModuloEnConstruccion nombre="Estudiantes y Matrícula" />}
-          />
+          <Route path="/estudiantes" element={<Estudiantes />} />
           <Route
             path="/notas"
             element={<ModuloEnConstruccion nombre="Notas y Calificaciones" />}

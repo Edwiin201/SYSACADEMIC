@@ -21,7 +21,7 @@ const MODULES = [
     icon: '👩‍🎓',
     title: 'Estudiantes y Matrícula',
     desc: 'Inscripción, matrícula y expediente académico.',
-    enConstruccion: true,
+    enConstruccion: false,
   },
   {
     to: '/notas',

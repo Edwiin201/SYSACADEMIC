@@ -308,6 +308,20 @@ select {
   margin-bottom: 16px;
 }
 
+.search-input {
+  max-width: 280px;
+}
+
+.ok {
+  color: #15803d;
+  font-size: 0.9rem;
+  margin: 0;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
 /* ── Paneles y tablas ─────────────────────────── */
 .row {
   display: flex;

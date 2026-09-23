@@ -80,7 +80,7 @@ Abre **http://localhost:5173** en Chrome e inicia sesión.
 | 2 | Frontend base (login + dashboard) | ✅ Implementado |
 | 3 | Instituciones (configuración universidad/colegio) | ✅ Implementado |
 | 4 | Académico (niveles, carreras, grados, materias) | ⏳ Pendiente |
-| 5 | Estudiantes y Matrícula | ⏳ Pendiente |
+| 5 | Estudiantes y Matrícula | ✅ Implementado |
 | 6 | Notas y Calificaciones | ⏳ Pendiente |
 | 7 | Asistencia | ⏳ Pendiente |
 | 8 | Horarios | ⏳ Pendiente |
