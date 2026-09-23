@@ -28,28 +28,36 @@ const MODULES = [
     icon: '📝',
     title: 'Notas y Calificaciones',
     desc: 'Escalas configurables, promedios, boletines y actas.',
-    enConstruccion: true,
+    enConstruccion: false,
   },
   {
     to: '/asistencia',
     icon: '✅',
     title: 'Asistencia',
     desc: 'Registro diario de asistencia por materia.',
-    enConstruccion: true,
+    enConstruccion: false,
   },
   {
     to: '/horarios',
     icon: '🕐',
     title: 'Horarios',
     desc: 'Asignación y consulta de horarios de clase.',
-    enConstruccion: true,
+    enConstruccion: false,
   },
   {
     to: '/pagos',
     icon: '💳',
     title: 'Pagos y Cobros',
-    desc: 'Pensiones, matrículas y registro de pagos.',
-    enConstruccion: true,
+    desc: 'Conceptos, cartera de cobros y registro de pagos.',
+    enConstruccion: false,
+  },
+  {
+    to: '/usuarios',
+    icon: '🔐',
+    title: 'Usuarios y Permisos',
+    desc: 'Cuentas del sistema y asignación de roles.',
+    enConstruccion: false,
+    adminOnly: true,
   },
 ]
 
@@ -76,7 +84,7 @@ export default function Dashboard() {
       </p>
 
       <div className="grid">
-        {MODULES.map((m) => (
+        {MODULES.filter((m) => !m.adminOnly || user?.role === 'admin').map((m) => (
           <Link key={m.to} to={m.to} className="card">
             <div className="card-icon">{m.icon}</div>
             <h3>{m.title}</h3>

@@ -322,6 +322,48 @@ select {
   padding: 10px 12px;
 }
 
+.nota-input {
+  width: 72px;
+}
+
+.badge-danger {
+  background: var(--danger);
+}
+
+.chip {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: 0.82rem;
+}
+
+.schedule-chip {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  font-size: 0.82rem;
+  position: relative;
+}
+
+.schedule-chip small {
+  color: var(--muted);
+}
+
+.schedule-chip .small-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  padding: 1px 6px;
+}
+
+.btn-small {
+  padding: 6px 12px;
+  font-size: 0.82rem;
+}
+
 /* ── Paneles y tablas ─────────────────────────── */
 .row {
   display: flex;

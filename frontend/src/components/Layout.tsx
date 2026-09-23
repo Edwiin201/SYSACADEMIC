@@ -10,10 +10,12 @@ const MODULES = [
   { to: '/asistencia', label: 'Asistencia' },
   { to: '/horarios', label: 'Horarios' },
   { to: '/pagos', label: 'Pagos' },
+  { to: '/usuarios', label: 'Usuarios', adminOnly: true },
 ]
 
 export default function Layout() {
   const { user, logout } = useAuth()
+  const visible = MODULES.filter((m) => !m.adminOnly || user?.role === 'admin')
 
   return (
     <div className="layout">
@@ -22,7 +24,7 @@ export default function Layout() {
           🎓 SYSACADEMIC
         </Link>
         <nav>
-          {MODULES.map((m) => (
+          {visible.map((m) => (
             <NavLink
               key={m.to}
               to={m.to}

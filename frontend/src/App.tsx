@@ -7,7 +7,11 @@ import Dashboard from './pages/Dashboard'
 import Institucion from './pages/Institucion'
 import Academico from './pages/Academico'
 import Estudiantes from './pages/Estudiantes'
-import ModuloEnConstruccion from './pages/ModuloEnConstruccion'
+import Notas from './pages/Notas'
+import Asistencia from './pages/Asistencia'
+import Horarios from './pages/Horarios'
+import Pagos from './pages/Pagos'
+import Usuarios from './pages/Usuarios'
 
 export default function App() {
   const { loading } = useAuth()
@@ -23,22 +27,11 @@ export default function App() {
           <Route path="/institucion" element={<Institucion />} />
           <Route path="/academico" element={<Academico />} />
           <Route path="/estudiantes" element={<Estudiantes />} />
-          <Route
-            path="/notas"
-            element={<ModuloEnConstruccion nombre="Notas y Calificaciones" />}
-          />
-          <Route
-            path="/asistencia"
-            element={<ModuloEnConstruccion nombre="Asistencia" />}
-          />
-          <Route
-            path="/horarios"
-            element={<ModuloEnConstruccion nombre="Horarios" />}
-          />
-          <Route
-            path="/pagos"
-            element={<ModuloEnConstruccion nombre="Pagos y Cobros" />}
-          />
+          <Route path="/notas" element={<Notas />} />
+          <Route path="/asistencia" element={<Asistencia />} />
+          <Route path="/horarios" element={<Horarios />} />
+          <Route path="/pagos" element={<Pagos />} />
+          <Route path="/usuarios" element={<Usuarios />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
