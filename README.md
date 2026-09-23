@@ -1,0 +1,99 @@
+# 🎓 SYSACADEMIC
+
+**Sistema de Información Académico** adaptable a cualquier institución educativa: universidades y colegios.
+
+> Proyecto de tesis — Stack: **Python (FastAPI) + React (Vite/TypeScript) + PostgreSQL**, arquitectura modular (cada módulo se desarrolla de forma independiente).
+
+---
+
+## 📁 Estructura del proyecto
+
+```
+SYSACADEMIC/
+├── backend/                  # API en Python (FastAPI)
+│   ├── app/
+│   │   ├── core/             # Configuración, conexión a BD, seguridad (JWT)
+│   │   ├── modules/          # ★ Módulos independientes
+│   │   │   ├── auth/         #   Usuarios, roles, login (✓ implementado)
+│   │   │   ├── institutions/ #   Configuración universidad/colegio (pendiente)
+│   │   │   ├── academics/    #   Carreras, grados, materias (pendiente)
+│   │   │   ├── students/     #   Estudiantes y matrícula (pendiente)
+│   │   │   ├── grades/       #   Notas y calificaciones (pendiente)
+│   │   │   ├── attendance/   #   Asistencia (pendiente)
+│   │   │   ├── schedules/    #   Horarios (pendiente)
+│   │   │   └── payments/     #   Pagos y cobros (pendiente)
+│   ├── requirements.txt
+│   └── .env                  # Configuración local (no versionar)
+└── frontend/                 # Aplicación web en React (Vite + TypeScript)
+    └── src/
+        ├── pages/            # Una página por módulo
+        ├── components/       # Layout, rutas protegidas
+        ├── context/          # Estado de autenticación
+        └── services/         # Cliente HTTP (axios)
+```
+
+---
+
+## 🚀 Puesta en marcha (desarrollo)
+
+### 1. Base de datos (PostgreSQL)
+
+Requisito: PostgreSQL instalado y corriendo en `127.0.0.1:5432`.
+
+```sql
+CREATE USER sysacademic WITH PASSWORD 'SysAcademic2026';
+CREATE DATABASE sysacademic_db OWNER sysacademic;
+```
+
+> Los datos de conexión se configuran en `backend/.env`.
+
+### 2. Backend (API en `http://127.0.0.1:8000`)
+
+```bash
+cd backend
+python -m venv .venv
+.venv\Scripts\activate          # Windows
+pip install -r requirements.txt
+uvicorn app.main:app --reload
+```
+
+- Documentación interactiva (Swagger): http://127.0.0.1:8000/docs
+- El administrador inicial se crea automáticamente: **admin / admin123**
+
+### 3. Frontend (React en `http://localhost:5173`)
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Abre **http://localhost:5173** en Chrome e inicia sesión.
+
+---
+
+## ✅ Hoja de ruta
+
+| Fase | Módulo | Estado |
+|------|--------|--------|
+| 1 | Backend base + Auth (login, roles, JWT) | ✅ Implementado |
+| 2 | Frontend base (login + dashboard) | ✅ Implementado |
+| 3 | Instituciones (configuración universidad/colegio) | ⏳ Pendiente |
+| 4 | Académico (niveles, carreras, grados, materias) | ⏳ Pendiente |
+| 5 | Estudiantes y Matrícula | ⏳ Pendiente |
+| 6 | Notas y Calificaciones | ⏳ Pendiente |
+| 7 | Asistencia | ⏳ Pendiente |
+| 8 | Horarios | ⏳ Pendiente |
+| 9 | Pagos y Cobros | ⏳ Pendiente |
+| 10 | Documentación y manual de la tesis | ⏳ Pendiente |
+
+---
+
+## 🔐 Roles del sistema
+
+| Rol | Descripción |
+|-----|-------------|
+| `admin` | Administra toda la institución |
+| `docente` | Registra notas y asistencia |
+| `estudiante` | Consulta su información |
+| `representante` | Representante legal del estudiante (colegio) |

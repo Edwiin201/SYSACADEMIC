@@ -1,0 +1,16 @@
+# Archivos de entorno y bases de datos
+.env
+*.pyc
+__pycache__/
+.venv/
+venv/
+
+# Node
+node_modules/
+dist/
+dist-ssr/
+
+# Editor
+.vscode/
+.idea/
+*.log
