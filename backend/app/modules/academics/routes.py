@@ -10,23 +10,32 @@ from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
 from app.modules.academics.models import (
     AcademicProgram,
+    Classroom,
     GradeLevel,
+    Salon,
     Section,
+    StudyPlan,
+    StudyPlanCourse,
     Subject,
 )
 from app.modules.academics.schemas import (
     AcademicProgramCreate,
     AcademicProgramRead,
+    ClassroomCreate,
+    ClassroomRead,
     GradeLevelCreate,
     GradeLevelRead,
     Message,
+    PlanCourseInput,
+    SalonCreate,
     SectionCreate,
     SectionRead,
+    StudyPlanCreate,
     SubjectCreate,
     SubjectRead,
 )
 from app.modules.auth.models import User
-from app.modules.institutions.models import Institution
+from app.modules.institutions.models import AcademicPeriod, Institution
 
 router = APIRouter(prefix="/academic", tags=["Estructura académica"])
 
@@ -69,6 +78,83 @@ def _get_subject_or_404(db: Session, subject_id: int) -> Subject:
     if subject is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Materia no encontrada")
     return subject
+
+
+def _get_plan_or_404(db: Session, plan_id: int) -> StudyPlan:
+    plan = db.get(StudyPlan, plan_id)
+    if plan is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Plan de estudios no encontrado")
+    return plan
+
+
+def _get_classroom_or_404(db: Session, classroom_id: int) -> Classroom:
+    classroom = db.get(Classroom, classroom_id)
+    if classroom is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Aula no encontrada")
+    return classroom
+
+
+def _get_salon_or_404(db: Session, salon_id: int) -> Salon:
+    salon = db.get(Salon, salon_id)
+    if salon is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Salón no encontrado")
+    return salon
+
+
+def _plan_dict(db: Session, plan: StudyPlan) -> dict:
+    courses = []
+    for course in plan.courses:
+        subject = db.get(Subject, course.subject_id)
+        courses.append(
+            {
+                "id": course.id,
+                "subject_id": course.subject_id,
+                "subject_name": subject.name if subject else f"#{course.subject_id}",
+                "credits": (
+                    course.credits if course.credits is not None
+                    else (subject.credits if subject else 0)
+                ),
+                "is_required": course.is_required,
+                "order_index": course.order_index,
+            }
+        )
+    return {
+        "id": plan.id,
+        "institution_id": plan.institution_id,
+        "program_id": plan.program_id,
+        "name": plan.name,
+        "description": plan.description,
+        "total_credits": plan.total_credits,
+        "is_active": plan.is_active,
+        "created_at": plan.created_at,
+        "courses": sorted(courses, key=lambda c: (c["order_index"], c["id"])),
+    }
+
+
+def _salon_dict(db: Session, salon: Salon) -> dict:
+    period = db.get(AcademicPeriod, salon.period_id)
+    grade = db.get(GradeLevel, salon.grade_id)
+    section = db.get(Section, salon.section_id) if salon.section_id else None
+    room = db.get(Classroom, salon.classroom_id) if salon.classroom_id else None
+    program = db.get(AcademicProgram, grade.program_id) if grade else None
+    return {
+        "id": salon.id,
+        "institution_id": salon.institution_id,
+        "period_id": salon.period_id,
+        "period_name": period.name if period else f"#{salon.period_id}",
+        "program_id": program.id if program else None,
+        "program_name": program.name if program else "—",
+        "grade_id": salon.grade_id,
+        "grade_name": grade.name if grade else f"#{salon.grade_id}",
+        "section_id": salon.section_id,
+        "section_name": section.name if section else None,
+        "classroom_id": salon.classroom_id,
+        "classroom_name": room.name if room else None,
+        "shift": salon.shift,
+        "capacity": salon.capacity,
+        "is_active": salon.is_active,
+        "created_at": salon.created_at,
+    }
 
 
 # ── Programas (Carrera / Nivel) ────────────────────────────────────
@@ -304,3 +390,275 @@ def delete_subject(
     db.delete(subject)
     db.commit()
     return Message(detail="Materia eliminada")
+
+
+# ── Planes de estudio (malla curricular, Fase C) ──────────────────
+@router.get("/plans", response_model=list[dict])
+def list_plans(
+    program_id: int | None = None,
+    db: Session = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
+    query = select(StudyPlan).order_by(StudyPlan.name)
+    if program_id:
+        query = query.where(StudyPlan.program_id == program_id)
+    return [_plan_dict(db, p) for p in db.scalars(query).all()]
+
+
+@router.post("/plans", status_code=status.HTTP_201_CREATED)
+def create_plan(
+    data: StudyPlanCreate,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(admin_only),
+):
+    institution = _get_institution(db)
+    _get_program_or_404(db, data.program_id)
+    plan = StudyPlan(
+        institution_id=institution.id,
+        program_id=data.program_id,
+        name=data.name,
+        description=data.description,
+        total_credits=data.total_credits,
+        is_active=data.is_active,
+    )
+    db.add(plan)
+    db.flush()
+    for course in data.courses:
+        _get_subject_or_404(db, course.subject_id)
+        db.add(
+            StudyPlanCourse(
+                plan_id=plan.id,
+                subject_id=course.subject_id,
+                credits=course.credits,
+                is_required=course.is_required,
+                order_index=course.order_index,
+            )
+        )
+    db.commit()
+    db.refresh(plan)
+    return _plan_dict(db, plan)
+
+
+@router.put("/plans/{plan_id}")
+def update_plan(
+    plan_id: int,
+    data: StudyPlanCreate,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(admin_only),
+):
+    plan = _get_plan_or_404(db, plan_id)
+    _get_program_or_404(db, data.program_id)
+    for field in ("program_id", "name", "description", "total_credits", "is_active"):
+        setattr(plan, field, getattr(data, field))
+    # Reemplaza la malla completa: se conserva si no se envían cursos
+    if data.courses:
+        for course in plan.courses:
+            db.delete(course)
+        db.flush()
+        for course in data.courses:
+            _get_subject_or_404(db, course.subject_id)
+            db.add(
+                StudyPlanCourse(
+                    plan_id=plan.id,
+                    subject_id=course.subject_id,
+                    credits=course.credits,
+                    is_required=course.is_required,
+                    order_index=course.order_index,
+                )
+            )
+    db.commit()
+    db.refresh(plan)
+    return _plan_dict(db, plan)
+
+
+@router.delete("/plans/{plan_id}", response_model=Message)
+def delete_plan(
+    plan_id: int,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(admin_only),
+):
+    plan = _get_plan_or_404(db, plan_id)
+    db.delete(plan)
+    db.commit()
+    return Message(detail="Plan de estudios eliminado")
+
+
+@router.post("/plans/{plan_id}/courses", status_code=status.HTTP_201_CREATED)
+def add_plan_course(
+    plan_id: int,
+    data: PlanCourseInput,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(admin_only),
+):
+    plan = _get_plan_or_404(db, plan_id)
+    _get_subject_or_404(db, data.subject_id)
+    if db.scalar(
+        select(StudyPlanCourse).where(
+            StudyPlanCourse.plan_id == plan_id,
+            StudyPlanCourse.subject_id == data.subject_id,
+        )
+    ):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "La materia ya está en este plan"
+        )
+    db.add(
+        StudyPlanCourse(
+            plan_id=plan_id,
+            subject_id=data.subject_id,
+            credits=data.credits,
+            is_required=data.is_required,
+            order_index=data.order_index,
+        )
+    )
+    db.commit()
+    db.refresh(plan)
+    return _plan_dict(db, plan)
+
+
+@router.delete("/plans/{plan_id}/courses/{course_id}", response_model=Message)
+def remove_plan_course(
+    plan_id: int,
+    course_id: int,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(admin_only),
+):
+    plan = _get_plan_or_404(db, plan_id)
+    course = db.get(StudyPlanCourse, course_id)
+    if course is None or course.plan_id != plan.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Curso del plan no encontrado")
+    db.delete(course)
+    db.commit()
+    return Message(detail="Curso eliminado del plan")
+
+
+# ── Aulas (Fase C) ─────────────────────────────────────────────────
+@router.get("/classrooms", response_model=list[ClassroomRead])
+def list_classrooms(
+    db: Session = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
+    return db.scalars(select(Classroom).order_by(Classroom.name)).all()
+
+
+@router.post(
+    "/classrooms",
+    response_model=ClassroomRead,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_classroom(
+    data: ClassroomCreate,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(admin_only),
+):
+    institution = _get_institution(db)
+    classroom = Classroom(institution_id=institution.id, **data.model_dump())
+    db.add(classroom)
+    db.commit()
+    db.refresh(classroom)
+    return classroom
+
+
+@router.put("/classrooms/{classroom_id}", response_model=ClassroomRead)
+def update_classroom(
+    classroom_id: int,
+    data: ClassroomCreate,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(admin_only),
+):
+    classroom = _get_classroom_or_404(db, classroom_id)
+    for field, value in data.model_dump().items():
+        setattr(classroom, field, value)
+    db.commit()
+    db.refresh(classroom)
+    return classroom
+
+
+@router.delete("/classrooms/{classroom_id}", response_model=Message)
+def delete_classroom(
+    classroom_id: int,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(admin_only),
+):
+    classroom = _get_classroom_or_404(db, classroom_id)
+    db.delete(classroom)
+    db.commit()
+    return Message(detail="Aula eliminada")
+
+
+# ── Salones (Fase C) ───────────────────────────────────────────────
+@router.get("/salons", response_model=list[dict])
+def list_salons(
+    period_id: int | None = None,
+    grade_id: int | None = None,
+    section_id: int | None = None,
+    db: Session = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
+    query = select(Salon).order_by(Salon.id)
+    if period_id:
+        query = query.where(Salon.period_id == period_id)
+    if grade_id:
+        query = query.where(Salon.grade_id == grade_id)
+    if section_id is not None:
+        query = query.where(Salon.section_id == section_id)
+    return [_salon_dict(db, s) for s in db.scalars(query).all()]
+
+
+@router.post("/salons", status_code=status.HTTP_201_CREATED)
+def create_salon(
+    data: SalonCreate,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(admin_only),
+):
+    institution = _get_institution(db)
+    if db.get(AcademicPeriod, data.period_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Período académico no encontrado")
+    _get_grade_or_404(db, data.grade_id)
+    if data.section_id is not None and db.get(Section, data.section_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Sección no encontrada")
+    if data.classroom_id is not None:
+        _get_classroom_or_404(db, data.classroom_id)
+    duplicate = db.scalar(
+        select(Salon).where(
+            Salon.period_id == data.period_id,
+            Salon.grade_id == data.grade_id,
+            Salon.section_id == data.section_id,
+        )
+    )
+    if duplicate:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Ya existe un salón para ese período, grado y sección",
+        )
+    salon = Salon(institution_id=institution.id, **data.model_dump())
+    db.add(salon)
+    db.commit()
+    db.refresh(salon)
+    return _salon_dict(db, salon)
+
+
+@router.put("/salons/{salon_id}")
+def update_salon(
+    salon_id: int,
+    data: SalonCreate,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(admin_only),
+):
+    salon = _get_salon_or_404(db, salon_id)
+    for field, value in data.model_dump().items():
+        setattr(salon, field, value)
+    db.commit()
+    db.refresh(salon)
+    return _salon_dict(db, salon)
+
+
+@router.delete("/salons/{salon_id}", response_model=Message)
+def delete_salon(
+    salon_id: int,
+    db: Session = Depends(get_db),
+    _admin: User = Depends(admin_only),
+):
+    salon = _get_salon_or_404(db, salon_id)
+    db.delete(salon)
+    db.commit()
+    return Message(detail="Salón eliminado")

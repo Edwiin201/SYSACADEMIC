@@ -88,6 +88,7 @@ class EnrollmentCreate(BaseModel):
     program_id: int
     grade_id: int
     section_id: int | None = None
+    salon_id: int | None = None
     status: str = "activo"
 
     @model_validator(mode="after")
@@ -108,6 +109,7 @@ class EnrollmentRead(BaseModel):
     program_id: int
     grade_id: int
     section_id: int | None
+    salon_id: int | None
     status: str
     enrolled_at: datetime
 

@@ -93,6 +93,10 @@ class Enrollment(Base):
     section_id: Mapped[int | None] = mapped_column(
         ForeignKey("sections.id", ondelete="RESTRICT"), index=True
     )
+    # Salón de clase del período (Fase C: malla curricular, salones y aulas)
+    salon_id: Mapped[int | None] = mapped_column(
+        ForeignKey("salons.id", ondelete="RESTRICT"), index=True
+    )
     # activo, retirado, egresado, suspendido
     status: Mapped[str] = mapped_column(String(20), default="activo", index=True)
     enrolled_at: Mapped[datetime] = mapped_column(

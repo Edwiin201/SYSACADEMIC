@@ -127,19 +127,42 @@ vínculo padre/madre + desvincular funcionan; `tsc -b` limpio; Vite HTTP 200.
 
 ---
 
-### Fase C — Malla curricular, salones y aulas
-**BD:** tablas nuevas `niveles_academicos`, `planes_estudio`, `plan_estudio_cursos`,
-`salones`, `aulas`. A `enrollments` se le agrega `salon_id` (nullable). `sections`
-queda en desuso (no se elimina hasta Fase I).
+### Fase C — Malla curricular, salones y aulas ✅ *(implementada)*
+**BD (implementado):** tablas nuevas `study_plans` (`planes_estudio`),
+`study_plan_courses` (`plan_estudio_cursos`), `classrooms` (`aulas`) y `salons`
+(`salones`). A `enrollments` se le agregó `salon_id` (nullable, FK `RESTRICT`).
+`sections` queda en desuso (no se elimina hasta Fase I).
+> **Decisión documentada:** `niveles_academicos` se difiere a la Fase I. La app ya
+> modela "nivel (colegio) / carrera (universidad)" con `academic_programs.kind`, y
+> crear una tabla paralela ahora duplicaría esa estructura sin consumidores; la tabla
+> final se generará en la convergencia PostgreSQL (Fase I) como parte del renombrado.
 
-**Backend:** CRUD de planes (con cursos y créditos requeridos), salones (período +
-grado + sección + capacidad + turno) y aulas. El endpoint de matrícula acepta
-opcionalmente `salon_id`.
+**Backend (implementado):**
+- `study_plans`: plan por programa (nombre, descripción, créditos totales) y
+  `study_plan_courses` con clave `UNIQUE (plan_id, subject_id)`; `credits` nullable
+  (si es NULL se heredan los de la materia), `is_required`, `order_index`. CRUD de
+  planes + agregar/quitar curso del plan.
+- `classrooms`: aulas físicas (nombre, capacidad, notas). CRUD simple.
+- `salons`: salón por (período, grado, sección opcional, aula opcional, turno
+  mañana/tarde/noche, capacidad) con `UNIQUE (period_id, grade_id, section_id)`.
+  CRUD + validación de duplicados (409).
+- Endpoint `POST /students/enrollments` acepta `salon_id` opcional y valida que el
+  salón exista, pertenezca al mismo período y grado (400 si no) y sea coherente con
+  la sección elegida.
+- Migraciones idempotentes: `ADD COLUMN IF NOT EXISTS salon_id` +
+  `fk_enrollments_salon_id`.
 
-**Frontend:** la página Académico gana pestañas "Planes de estudio", "Salones",
-"Aulas".
+**Frontend (implementado):** la página **Académico** gana pestañas **Planes de
+estudio** (crear plan, agregar/quitar cursos desde las materias del programa),
+**Salones** (filtros período/programa/grado/sección, crear con turno/capacidad/aula)
+y **Aulas** (CRUD). La pestaña **Matrículas** (Estudiantes) gana el selector
+"Salón (opcional)" filtrado por período+grado(+sección) y una columna Salón.
 
-**Verificación:** crear un plan con 5 cursos obligatorios; crear salón con capacidad.
+**Verificación (implementado):** aula creada; salón 2026-I/Semestre I con turno tarde
+y aula (duplicado → 409); plan "Malla Ing. Sistemas 2026" con 2 cursos (créditos
+heredados y explícitos; duplicado → 409; quitar curso ok); matrícula con `salon_id`
+persiste; salón inexistente → 404; `tsc -b` limpio; tablas y columna confirmadas en
+PostgreSQL.
 
 ---
 

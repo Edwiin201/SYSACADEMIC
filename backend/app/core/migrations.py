@@ -21,6 +21,8 @@ ALTER_COLUMNS = [
     # Fase B - Personas: vínculo usuario/estudiante con la tabla persons
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS person_id BIGINT",
     "ALTER TABLE students ADD COLUMN IF NOT EXISTS person_id BIGINT",
+    # Fase C - Malla curricular: la matrícula puede apuntar a un salón
+    "ALTER TABLE enrollments ADD COLUMN IF NOT EXISTS salon_id BIGINT",
     # Fase B - el rol legacy se elimina (ahora deriva del rol RBAC)
     "ALTER TABLE users DROP COLUMN IF EXISTS role",
 ]
@@ -46,6 +48,11 @@ ALTER_FKS = [
         "fk_students_person_id",
         "ALTER TABLE students ADD CONSTRAINT fk_students_person_id "
         "FOREIGN KEY (person_id) REFERENCES persons(id) ON DELETE RESTRICT",
+    ),
+    (
+        "fk_enrollments_salon_id",
+        "ALTER TABLE enrollments ADD CONSTRAINT fk_enrollments_salon_id "
+        "FOREIGN KEY (salon_id) REFERENCES salons(id) ON DELETE RESTRICT",
     ),
 ]
 

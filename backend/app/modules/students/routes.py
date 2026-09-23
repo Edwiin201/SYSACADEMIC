@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
 from app.core.security import hash_password
-from app.modules.academics.models import AcademicProgram, GradeLevel, Section
+from app.modules.academics.models import AcademicProgram, GradeLevel, Salon, Section
 from app.modules.auth.models import Role, User
 from app.modules.auth.seed import codigo_para_usuario
 from app.modules.institutions.models import AcademicPeriod, Institution
@@ -200,12 +200,35 @@ def create_enrollment(
         (data.program_id, AcademicProgram),
         (data.grade_id, GradeLevel),
         (data.section_id, Section),
+        (data.salon_id, Salon),
     )
     for fk, model in checks:
         if fk is not None and db.get(model, fk) is None:
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND,
                 f"{model.__name__} no encontrado (id {fk})",
+            )
+
+    if data.salon_id is not None:
+        salon = db.get(Salon, data.salon_id)
+        if salon.period_id != data.period_id:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "El salón pertenece a otro período académico",
+            )
+        if salon.grade_id != data.grade_id:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "El salón pertenece a otro grado",
+            )
+        if (
+            salon.section_id is not None
+            and data.section_id is not None
+            and salon.section_id != data.section_id
+        ):
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "El salón no corresponde a la sección seleccionada",
             )
 
     duplicate = db.scalar(

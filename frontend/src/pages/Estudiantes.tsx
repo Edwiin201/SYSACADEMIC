@@ -28,6 +28,7 @@ interface Enrollment {
   program_id: number
   grade_id: number
   section_id: number | null
+  salon_id: number | null
   status: string
 }
 
@@ -35,6 +36,15 @@ interface Period { id: number; name: string; is_active: boolean }
 interface Program { id: number; name: string; kind: string }
 interface Grade { id: number; program_id: number; name: string }
 interface Section { id: number; grade_id: number; name: string }
+interface SalonOpt {
+  id: number
+  period_name: string
+  grade_name: string
+  section_name: string | null
+  classroom_name: string | null
+  shift: string | null
+  capacity: number
+}
 
 type Tab = 'estudiantes' | 'matriculas' | 'apoderados'
 
@@ -286,6 +296,7 @@ function MatriculasTab({ isAdmin }: { isAdmin: boolean }) {
   const [programs, setPrograms] = useState<Program[]>([])
   const [grades, setGrades] = useState<Grade[]>([])
   const [sections, setSections] = useState<Section[]>([])
+  const [salons, setSalons] = useState<SalonOpt[]>([])
   const [students, setStudents] = useState<Student[]>([])
   const [enrollments, setEnrollments] = useState<Enrollment[]>([])
 
@@ -295,6 +306,7 @@ function MatriculasTab({ isAdmin }: { isAdmin: boolean }) {
     program_id: '',
     grade_id: '',
     section_id: '',
+    salon_id: '',
     status: 'activo',
   })
   const [busy, setBusy] = useState(false)
@@ -319,10 +331,11 @@ function MatriculasTab({ isAdmin }: { isAdmin: boolean }) {
     api.get<Grade[]>('/academic/grades', { params: { program_id: form.program_id } }).then((res) => {
       setGrades(res.data)
       if (res.data[0]) {
-        setForm((f) => ({ ...f, grade_id: String(res.data[0].id), section_id: '' }))
+        setForm((f) => ({ ...f, grade_id: String(res.data[0].id), section_id: '', salon_id: '' }))
         setSections([])
+        setSalons([])
       } else {
-        setForm((f) => ({ ...f, grade_id: '', section_id: '' }))
+        setForm((f) => ({ ...f, grade_id: '', section_id: '', salon_id: '' }))
       }
     })
   }, [form.program_id])
@@ -334,9 +347,30 @@ function MatriculasTab({ isAdmin }: { isAdmin: boolean }) {
       setForm((f) => ({
         ...f,
         section_id: res.data[0] ? String(res.data[0].id) : '',
+        salon_id: '',
       }))
     })
   }, [form.grade_id])
+
+  useEffect(() => {
+    if (!form.period_id || !form.grade_id) {
+      setSalons([])
+      return
+    }
+    const params: Record<string, string> = {
+      period_id: form.period_id,
+      grade_id: form.grade_id,
+    }
+    if (form.section_id) params.section_id = form.section_id
+    api.get<SalonOpt[]>('/academic/salons', { params }).then((res) => {
+      setSalons(res.data)
+      setForm((f) =>
+        f.salon_id && res.data.some((s) => s.id === Number(f.salon_id))
+          ? f
+          : { ...f, salon_id: '' }
+      )
+    })
+  }, [form.period_id, form.grade_id, form.section_id])
 
   function loadEnrollments() {
     api.get<Enrollment[]>('/students/enrollments/list').then((res) => setEnrollments(res.data))
@@ -362,6 +396,7 @@ function MatriculasTab({ isAdmin }: { isAdmin: boolean }) {
         program_id: Number(form.program_id),
         grade_id: Number(form.grade_id),
         section_id: form.section_id ? Number(form.section_id) : null,
+        salon_id: form.salon_id ? Number(form.salon_id) : null,
         status: form.status,
       })
       setSuccess('Matrícula creada correctamente.')
@@ -437,6 +472,18 @@ function MatriculasTab({ isAdmin }: { isAdmin: boolean }) {
             </select>
           </label>
           <label>
+            Salón (opcional)
+            <select value={form.salon_id} onChange={(e) => setForm({ ...form, salon_id: e.target.value })}>
+              <option value="">— Sin salón —</option>
+              {salons.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.period_name} · {s.grade_name}
+                  {s.section_name ? ` · ${s.section_name}` : ''} ({s.capacity} cupos)
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
             Estado
             <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
               {ESTADOS.map((s) => (
@@ -464,6 +511,7 @@ function MatriculasTab({ isAdmin }: { isAdmin: boolean }) {
               <th>Programa</th>
               <th>Grado</th>
               <th>Sección</th>
+              <th>Salón</th>
               <th>Estado</th>
               {isAdmin && <th></th>}
             </tr>
@@ -476,6 +524,16 @@ function MatriculasTab({ isAdmin }: { isAdmin: boolean }) {
                 <td>{resourceName(programs, e.program_id)}</td>
                 <td>{resourceName(grades, e.grade_id)}</td>
                 <td>{resourceName(sections, e.section_id)}</td>
+                <td>
+                  {(() => {
+                    const s = salons.find((x) => x.id === e.salon_id)
+                    return s
+                      ? `${s.grade_name}${s.section_name ? ` · ${s.section_name}` : ''}`
+                      : e.salon_id
+                        ? `#${e.salon_id}`
+                        : '—'
+                  })()}
+                </td>
                 <td>
                   {isAdmin ? (
                     <select value={e.status} onChange={(ev) => changeStatus(e.id, ev.target.value)}>
