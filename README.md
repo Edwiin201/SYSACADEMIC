@@ -105,7 +105,7 @@ en [`docs/modelo_bd_propuesto.sql`](./docs/modelo_bd_propuesto.sql).
 | F | Subperiodos, evaluaciones y notas ponderadas (tablas `subperiods`, `evaluation_types`, `evaluations`, `notas`; promedio ponderado `fn_promedio_estudiante`; `grades` queda legacy) | ✅ Implementado |
 | G | Cuentas por cobrar, pagos y amortización (tablas `cuentas_por_cobrar`, `pagos`, `pago_detalles`; pago = cabecera + abono que recalcula saldo `fn_aplicar_pago_cuenta`; historial de operaciones) | ✅ Implementado |
 | H | Becas y beneficios con descuento automático al emitir la cuenta (`becas_convenios`, `estudiante_beneficios`; `fn_calcular_descuento_cuenta`); expedientes de egreso con promedio ponderado y créditos (`expedientes_egreso`); configuración institucional (`configuracion_institucion`) y auditoría de acciones críticas (`auditoria`) | ✅ Implementado |
-| I | Convergencia: procedimientos PostgreSQL portados y en uso (matrícula `sp_solicitar_matricula`, pago `sp_registrar_pago`/`fn_aplicar_pago_cuenta`, asistencia `sp_registrar_asistencia` + trigger, cierre `sp_cerrar_subperiodo`) + DDL final y diagrama ER generados | 🔄 En curso (multi-tenant y limpieza pendientes) |
+| I | Convergencia: procedimientos PostgreSQL portados y en uso (matrícula `sp_solicitar_matricula`, pago `sp_registrar_pago`/`fn_aplicar_pago_cuenta`, asistencia `sp_registrar_asistencia` + trigger, cierre `sp_cerrar_subperiodo`) + DDL final y diagrama ER generados | ✅ |
 
 ---
 

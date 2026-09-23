@@ -54,11 +54,17 @@ def list_attendance(
     enrollment_id: int | None = None,
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    """Consulta de asistencias. Por fecha y/o filtros académicos."""
+    """Consulta de asistencias. Por fecha y/o filtros académicos (scope institución)."""
     query = select(StudentAttendance, ClassSession).join(
         ClassSession, StudentAttendance.session_id == ClassSession.id
     )
+    # Scope institución: sesión cuelga del salón de la institución activa
+    query = query.join(
+        Salon,
+        ClassSession.salon_id == Salon.id,
+    ).where(Salon.institution_id == institution.id)
     if date_filter:
         query = query.where(ClassSession.session_date == date_filter)
     if enrollment_id:

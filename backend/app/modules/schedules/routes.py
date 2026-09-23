@@ -48,10 +48,13 @@ def _get_schedule_or_404(db: Session, schedule_id: int) -> Schedule:
     return schedule
 
 
-def _resolve_teacher(
-    db: Session, data: ScheduleCreate
-) -> tuple[int | None, int | None]:
-    """Devuelve (teacher_id canónico, teacher_user_id legacy)."""
+def _resolve_teacher(db: Session, data: ScheduleCreate) -> int | None:
+    """Devuelve el `teacher_id` canónico (desde la asignación docente).
+
+    Fase I: se eliminó la columna legacy `schedules.teacher_user_id`; el
+    docente del horario vive en `teacher_assignments`. Se conserva la
+    compatibilidad de aceptar `teacher_user_id` al crear (se resuelve).
+    """
     teacher_id = data.teacher_id
     teacher_user_id = data.teacher_user_id
     # Compatibilidad: si solo llega teacher_user_id, resuelve el docente.
@@ -67,8 +70,7 @@ def _resolve_teacher(
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND, "Docente no encontrado"
             )
-        teacher_user_id = teacher.user_id
-    return teacher_id, teacher_user_id
+    return teacher_id
 
 
 def _schedule_values(db: Session, data: ScheduleCreate) -> dict:
@@ -86,7 +88,7 @@ def _schedule_values(db: Session, data: ScheduleCreate) -> dict:
     if data.section_id is not None and db.get(Section, data.section_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Sección no encontrada")
 
-    teacher_id, teacher_user_id = _resolve_teacher(db, data)
+    teacher_id = _resolve_teacher(db, data)
 
     salon_id = None
     if data.salon_id is not None:
@@ -125,7 +127,6 @@ def _schedule_values(db: Session, data: ScheduleCreate) -> dict:
         "grade_id": data.grade_id,
         "section_id": data.section_id,
         "subject_id": data.subject_id,
-        "teacher_user_id": teacher_user_id,
         "assignment_id": assignment.id,
         "day_of_week": data.day_of_week,
         "start_time": data.start_time,
@@ -141,11 +142,13 @@ def _schedule_dict(db: Session, schedule: Schedule) -> dict:
         else None
     )
     teacher_name = None
+    teacher_user_id = None
     if assignment and assignment.teacher_id:
         teacher = db.get(Teacher, assignment.teacher_id)
         if teacher:
             persona = db.get(Person, teacher.person_id)
             teacher_name = f"{persona.first_name} {persona.last_name}"
+            teacher_user_id = teacher.user_id
 
     salon_id = None
     salon_name = None
@@ -172,7 +175,7 @@ def _schedule_dict(db: Session, schedule: Schedule) -> dict:
         "grade_id": schedule.grade_id,
         "section_id": schedule.section_id,
         "subject_id": schedule.subject_id,
-        "teacher_user_id": schedule.teacher_user_id,
+        "teacher_user_id": teacher_user_id,
         "teacher_id": assignment.teacher_id if assignment else None,
         "teacher_name": teacher_name,
         "assignment_id": schedule.assignment_id,

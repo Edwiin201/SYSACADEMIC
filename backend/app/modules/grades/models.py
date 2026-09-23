@@ -1,13 +1,14 @@
 """Modelos del módulo Notas y Calificaciones.
 
-**Legacy:** `Grade` (`grades`) guarda tres parciales + final por (matrícula,
-materia). A partir de la Fase F queda como histórica.
-
 **Fase F (propuesta de tesis):** `Subperiod` (`subperiodos_academicos`),
 `EvaluationType` (`tipos_evaluacion`), `Evaluation` (`evaluaciones`) y
 `GradeNote` (`notas`, una nota por estudiante y evaluación). El promedio se
 calcula con `fn_promedio_estudiante` (ponderado por peso; la nota final fija
 el promedio si está registrada).
+
+**Fase I (limpieza):** la tabla legacy `grades` (tres parciales + final por
+matrícula/materia) fue eliminada; sus datos fueron migrados al esquema nuevo
+en el backfill de la Fase F.
 """
 from datetime import datetime
 
@@ -25,34 +26,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
 TIPOS_NOTAS = ("parcial1", "parcial2", "parcial3", "final")
-
-
-class Grade(Base):
-    """Registro legacy: notas por matrícula y materia (antes de Fase F)."""
-    __tablename__ = "grades"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    enrollment_id: Mapped[int] = mapped_column(
-        ForeignKey("enrollments.id", ondelete="CASCADE"), index=True
-    )
-    subject_id: Mapped[int] = mapped_column(
-        ForeignKey("subjects.id", ondelete="CASCADE"), index=True
-    )
-    partial_one: Mapped[float | None] = mapped_column(Float)
-    partial_two: Mapped[float | None] = mapped_column(Float)
-    partial_three: Mapped[float | None] = mapped_column(Float)
-    final_note: Mapped[float | None] = mapped_column(Float)
-    comment: Mapped[str | None] = mapped_column(String(300))
-    recorded_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
-    )
-
-    __table_args__ = (
-        UniqueConstraint("enrollment_id", "subject_id", name="uq_grade_enrollment_subject"),
-    )
-
-    def __repr__(self) -> str:  # pragma: no cover
-        return f"<Grade enrollment={self.enrollment_id} subject={self.subject_id}>"
 
 
 class Subperiod(Base):

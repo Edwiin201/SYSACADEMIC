@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
 from app.core.security import hash_password
+from app.core.tenant import get_active_institution
 from app.modules.academics.models import (
     AcademicProgram,
     GradeLevel,
@@ -40,16 +41,6 @@ from app.modules.students.schemas import (
 router = APIRouter(prefix="/students", tags=["Estudiantes y matrícula"])
 
 admin_only = require_roles("admin")
-
-
-def _get_institution(db: Session) -> Institution:
-    institution = db.scalar(select(Institution).order_by(Institution.id).limit(1))
-    if institution is None:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            "Primero debes configurar la institución (módulo Instituciones)",
-        )
-    return institution
 
 
 def _get_student_or_404(db: Session, student_id: int) -> Student:
@@ -104,8 +95,9 @@ def list_students(
     search: str | None = None,
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    query = select(Student).order_by(Student.last_name, Student.first_name)
+    query = select(Student).where(Student.institution_id == institution.id)
     if search:
         pattern = f"%{search}%"
         query = query.where(
@@ -115,7 +107,7 @@ def list_students(
                 Student.document_number.ilike(pattern),
             )
         )
-    return db.scalars(query).all()
+    return db.scalars(query.order_by(Student.last_name, Student.first_name)).all()
 
 
 @router.post(
@@ -127,8 +119,8 @@ def create_student(
     data: StudentCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    institution = _get_institution(db)
     exists = db.scalar(
         select(Student).where(
             Student.document_type == data.document_type,
@@ -184,8 +176,13 @@ def list_enrollments(
     student_id: int | None = None,
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    query = select(Enrollment).order_by(Enrollment.enrolled_at.desc())
+    query = (
+        select(Enrollment)
+        .join(Student, Enrollment.student_id == Student.id)
+        .where(Student.institution_id == institution.id)
+    )
     if period_id:
         query = query.where(Enrollment.period_id == period_id)
     if program_id:
@@ -194,7 +191,7 @@ def list_enrollments(
         query = query.where(Enrollment.grade_id == grade_id)
     if student_id:
         query = query.where(Enrollment.student_id == student_id)
-    return db.scalars(query).all()
+    return db.scalars(query.order_by(Enrollment.enrolled_at.desc())).all()
 
 
 def _enrollment_dict(db: Session, enrollment: Enrollment) -> dict:
@@ -375,8 +372,13 @@ def create_enrollment(
     data: EnrollmentCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    _get_student_or_404(db, data.student_id)
+    student = _get_student_or_404(db, data.student_id)
+    if student.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Estudiante no encontrado"
+        )
     checks = (
         (data.period_id, AcademicPeriod),
         (data.program_id, AcademicProgram),
@@ -389,6 +391,39 @@ def create_enrollment(
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND,
                 f"{model.__name__} no encontrado (id {fk})",
+            )
+
+    # Multitenant (Fase I): todos los objetos referenciados deben pertenecer
+    # a la institución activa.
+    if data.period_id is not None:
+        period = db.get(AcademicPeriod, data.period_id)
+        if period.institution_id != institution.id:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, "Período académico no encontrado"
+            )
+    if data.program_id is not None:
+        program = db.get(AcademicProgram, data.program_id)
+        if program.institution_id != institution.id:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, "Programa académico no encontrado"
+            )
+    if data.grade_id is not None:
+        grade = db.get(GradeLevel, data.grade_id)
+        if grade.program.institution_id != institution.id:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, "Grado no encontrado"
+            )
+    if data.section_id is not None:
+        section = db.get(Section, data.section_id)
+        if section.grade.program.institution_id != institution.id:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, "Sección no encontrada"
+            )
+    if data.salon_id is not None:
+        salon = db.get(Salon, data.salon_id)
+        if salon.institution_id != institution.id:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, "Salón no encontrado"
             )
 
     if data.salon_id is not None:
@@ -448,12 +483,17 @@ def list_waitlist(
     salon_id: int | None = None,
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    query = select(SalonWaitlist).order_by(SalonWaitlist.position)
+    query = (
+        select(SalonWaitlist)
+        .join(Salon, SalonWaitlist.salon_id == Salon.id)
+        .where(Salon.institution_id == institution.id)
+    )
     if salon_id:
         query = query.where(SalonWaitlist.salon_id == salon_id)
     rows = []
-    for w in db.scalars(query).all():
+    for w in db.scalars(query.order_by(SalonWaitlist.position)).all():
         student = db.get(Student, w.student_id)
         salon = db.get(Salon, w.salon_id)
         grade = db.get(GradeLevel, salon.grade_id) if salon else None
@@ -485,10 +525,14 @@ def withdraw_waitlist(
     waitlist_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     entry = db.get(SalonWaitlist, waitlist_id)
-    if entry is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Registro de lista de espera no encontrado")
+    if entry is None or entry.salon.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            "Registro de lista de espera no encontrado",
+        )
     db.delete(entry)
     db.commit()
     return Message(detail="Solicitud retirada de la lista de espera")
@@ -500,8 +544,13 @@ def update_enrollment(
     data: EnrollmentCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     enrollment = _get_enrollment_or_404(db, enrollment_id)
+    if enrollment.student.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Matrícula no encontrada"
+        )
     for field, value in data.model_dump().items():
         setattr(enrollment, field, value)
     db.commit()
@@ -514,8 +563,13 @@ def delete_enrollment(
     enrollment_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     enrollment = _get_enrollment_or_404(db, enrollment_id)
+    if enrollment.student.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Matrícula no encontrada"
+        )
     db.delete(enrollment)
     db.commit()
     return Message(detail="Matrícula eliminada")
@@ -527,8 +581,14 @@ def get_student(
     student_id: int,
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    return _get_student_or_404(db, student_id)
+    student = _get_student_or_404(db, student_id)
+    if student.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Estudiante no encontrado"
+        )
+    return student
 
 
 @router.put("/{student_id}", response_model=StudentRead)
@@ -537,8 +597,13 @@ def update_student(
     data: StudentUpdate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     student = _get_student_or_404(db, student_id)
+    if student.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Estudiante no encontrado"
+        )
     for field, value in data.model_dump().items():
         setattr(student, field, value)
     db.commit()
@@ -551,8 +616,13 @@ def delete_student(
     student_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     student = _get_student_or_404(db, student_id)
+    if student.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Estudiante no encontrado"
+        )
     db.delete(student)
     db.commit()
     return Message(detail="Estudiante eliminado")

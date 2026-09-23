@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
+from app.core.tenant import get_active_institution
 from app.modules.academics.models import (
     AcademicProgram,
     Classroom,
@@ -41,16 +42,6 @@ from app.modules.students.models import Enrollment
 router = APIRouter(prefix="/academic", tags=["Estructura académica"])
 
 admin_only = require_roles("admin")
-
-
-def _get_institution(db: Session) -> Institution:
-    institution = db.scalar(select(Institution).order_by(Institution.id).limit(1))
-    if institution is None:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            "Primero debes configurar la institución (módulo Instituciones)",
-        )
-    return institution
 
 
 def _get_program_or_404(db: Session, program_id: int) -> AcademicProgram:
@@ -171,11 +162,14 @@ def list_programs(
     kind: str | None = None,
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    query = select(AcademicProgram).order_by(AcademicProgram.id)
+    query = select(AcademicProgram).where(
+        AcademicProgram.institution_id == institution.id
+    )
     if kind:
         query = query.where(AcademicProgram.kind == kind)
-    return db.scalars(query).all()
+    return db.scalars(query.order_by(AcademicProgram.id)).all()
 
 
 @router.post(
@@ -187,8 +181,8 @@ def create_program(
     data: AcademicProgramCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    institution = _get_institution(db)
     program = AcademicProgram(institution_id=institution.id, **data.model_dump())
     db.add(program)
     db.commit()
@@ -202,8 +196,13 @@ def update_program(
     data: AcademicProgramCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     program = _get_program_or_404(db, program_id)
+    if program.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Programa académico no encontrado"
+        )
     for field, value in data.model_dump().items():
         setattr(program, field, value)
     db.commit()
@@ -216,8 +215,13 @@ def delete_program(
     program_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     program = _get_program_or_404(db, program_id)
+    if program.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Programa académico no encontrado"
+        )
     db.delete(program)
     db.commit()
     return Message(detail="Programa académico eliminado")
@@ -229,11 +233,16 @@ def list_grades(
     program_id: int | None = None,
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    query = select(GradeLevel).order_by(GradeLevel.order_index)
+    query = (
+        select(GradeLevel)
+        .join(AcademicProgram, GradeLevel.program_id == AcademicProgram.id)
+        .where(AcademicProgram.institution_id == institution.id)
+    )
     if program_id:
         query = query.where(GradeLevel.program_id == program_id)
-    return db.scalars(query).all()
+    return db.scalars(query.order_by(GradeLevel.order_index)).all()
 
 
 @router.post(
@@ -245,8 +254,13 @@ def create_grade(
     data: GradeLevelCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    _get_program_or_404(db, data.program_id)
+    program = _get_program_or_404(db, data.program_id)
+    if program.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Programa académico no encontrado"
+        )
     grade = GradeLevel(**data.model_dump())
     db.add(grade)
     db.commit()
@@ -260,8 +274,13 @@ def update_grade(
     data: GradeLevelCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     grade = _get_grade_or_404(db, grade_id)
+    if grade.program.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Grado no encontrado"
+        )
     for field, value in data.model_dump().items():
         setattr(grade, field, value)
     db.commit()
@@ -274,8 +293,13 @@ def delete_grade(
     grade_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     grade = _get_grade_or_404(db, grade_id)
+    if grade.program.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Grado no encontrado"
+        )
     db.delete(grade)
     db.commit()
     return Message(detail="Grado eliminado")
@@ -287,11 +311,17 @@ def list_sections(
     grade_id: int | None = None,
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    query = select(Section).order_by(Section.id)
+    query = (
+        select(Section)
+        .join(GradeLevel, Section.grade_id == GradeLevel.id)
+        .join(AcademicProgram, GradeLevel.program_id == AcademicProgram.id)
+        .where(AcademicProgram.institution_id == institution.id)
+    )
     if grade_id:
         query = query.where(Section.grade_id == grade_id)
-    return db.scalars(query).all()
+    return db.scalars(query.order_by(Section.id)).all()
 
 
 @router.post(
@@ -303,8 +333,13 @@ def create_section(
     data: SectionCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    _get_grade_or_404(db, data.grade_id)
+    grade = _get_grade_or_404(db, data.grade_id)
+    if grade.program.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Grado no encontrado"
+        )
     section = Section(**data.model_dump())
     db.add(section)
     db.commit()
@@ -318,8 +353,13 @@ def update_section(
     data: SectionCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     section = _get_section_or_404(db, section_id)
+    if section.grade.program.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Sección no encontrada"
+        )
     for field, value in data.model_dump().items():
         setattr(section, field, value)
     db.commit()
@@ -332,8 +372,13 @@ def delete_section(
     section_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     section = _get_section_or_404(db, section_id)
+    if section.grade.program.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Sección no encontrada"
+        )
     db.delete(section)
     db.commit()
     return Message(detail="Sección eliminada")
@@ -346,13 +391,14 @@ def list_subjects(
     grade_id: int | None = None,
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    query = select(Subject).order_by(Subject.name)
+    query = select(Subject).where(Subject.institution_id == institution.id)
     if program_id:
         query = query.where(Subject.program_id == program_id)
     if grade_id:
         query = query.where(Subject.grade_id == grade_id)
-    return db.scalars(query).all()
+    return db.scalars(query.order_by(Subject.name)).all()
 
 
 @router.post(
@@ -364,8 +410,8 @@ def create_subject(
     data: SubjectCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    institution = _get_institution(db)
     subject = Subject(institution_id=institution.id, **data.model_dump())
     db.add(subject)
     db.commit()
@@ -379,8 +425,13 @@ def update_subject(
     data: SubjectCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     subject = _get_subject_or_404(db, subject_id)
+    if subject.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Materia no encontrada"
+        )
     for field, value in data.model_dump().items():
         setattr(subject, field, value)
     db.commit()
@@ -393,8 +444,13 @@ def delete_subject(
     subject_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     subject = _get_subject_or_404(db, subject_id)
+    if subject.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Materia no encontrada"
+        )
     db.delete(subject)
     db.commit()
     return Message(detail="Materia eliminada")
@@ -406,11 +462,12 @@ def list_plans(
     program_id: int | None = None,
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    query = select(StudyPlan).order_by(StudyPlan.name)
+    query = select(StudyPlan).where(StudyPlan.institution_id == institution.id)
     if program_id:
         query = query.where(StudyPlan.program_id == program_id)
-    return [_plan_dict(db, p) for p in db.scalars(query).all()]
+    return [_plan_dict(db, p) for p in db.scalars(query.order_by(StudyPlan.name)).all()]
 
 
 @router.post("/plans", status_code=status.HTTP_201_CREATED)
@@ -418,8 +475,8 @@ def create_plan(
     data: StudyPlanCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    institution = _get_institution(db)
     _get_program_or_404(db, data.program_id)
     plan = StudyPlan(
         institution_id=institution.id,
@@ -453,8 +510,13 @@ def update_plan(
     data: StudyPlanCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     plan = _get_plan_or_404(db, plan_id)
+    if plan.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Plan de estudios no encontrado"
+        )
     _get_program_or_404(db, data.program_id)
     for field in ("program_id", "name", "description", "total_credits", "is_active"):
         setattr(plan, field, getattr(data, field))
@@ -484,8 +546,13 @@ def delete_plan(
     plan_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     plan = _get_plan_or_404(db, plan_id)
+    if plan.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Plan de estudios no encontrado"
+        )
     db.delete(plan)
     db.commit()
     return Message(detail="Plan de estudios eliminado")
@@ -497,8 +564,13 @@ def add_plan_course(
     data: PlanCourseInput,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     plan = _get_plan_or_404(db, plan_id)
+    if plan.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Plan de estudios no encontrado"
+        )
     _get_subject_or_404(db, data.subject_id)
     if db.scalar(
         select(StudyPlanCourse).where(
@@ -529,8 +601,13 @@ def remove_plan_course(
     course_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     plan = _get_plan_or_404(db, plan_id)
+    if plan.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Plan de estudios no encontrado"
+        )
     course = db.get(StudyPlanCourse, course_id)
     if course is None or course.plan_id != plan.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Curso del plan no encontrado")
@@ -544,8 +621,13 @@ def remove_plan_course(
 def list_classrooms(
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    return db.scalars(select(Classroom).order_by(Classroom.name)).all()
+    return db.scalars(
+        select(Classroom)
+        .where(Classroom.institution_id == institution.id)
+        .order_by(Classroom.name)
+    ).all()
 
 
 @router.post(
@@ -557,8 +639,8 @@ def create_classroom(
     data: ClassroomCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    institution = _get_institution(db)
     classroom = Classroom(institution_id=institution.id, **data.model_dump())
     db.add(classroom)
     db.commit()
@@ -572,8 +654,13 @@ def update_classroom(
     data: ClassroomCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     classroom = _get_classroom_or_404(db, classroom_id)
+    if classroom.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Aula no encontrada"
+        )
     for field, value in data.model_dump().items():
         setattr(classroom, field, value)
     db.commit()
@@ -586,8 +673,13 @@ def delete_classroom(
     classroom_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     classroom = _get_classroom_or_404(db, classroom_id)
+    if classroom.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Aula no encontrada"
+        )
     db.delete(classroom)
     db.commit()
     return Message(detail="Aula eliminada")
@@ -601,15 +693,16 @@ def list_salons(
     section_id: int | None = None,
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    query = select(Salon).order_by(Salon.id)
+    query = select(Salon).where(Salon.institution_id == institution.id)
     if period_id:
         query = query.where(Salon.period_id == period_id)
     if grade_id:
         query = query.where(Salon.grade_id == grade_id)
     if section_id is not None:
         query = query.where(Salon.section_id == section_id)
-    return [_salon_dict(db, s) for s in db.scalars(query).all()]
+    return [_salon_dict(db, s) for s in db.scalars(query.order_by(Salon.id)).all()]
 
 
 @router.post("/salons", status_code=status.HTTP_201_CREATED)
@@ -617,15 +710,20 @@ def create_salon(
     data: SalonCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    institution = _get_institution(db)
-    if db.get(AcademicPeriod, data.period_id) is None:
+    period = db.get(AcademicPeriod, data.period_id)
+    if period is None or period.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Período académico no encontrado")
-    _get_grade_or_404(db, data.grade_id)
+    grade = _get_grade_or_404(db, data.grade_id)
+    if grade.program.institution_id != institution.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Grado no encontrado")
     if data.section_id is not None and db.get(Section, data.section_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Sección no encontrada")
     if data.classroom_id is not None:
-        _get_classroom_or_404(db, data.classroom_id)
+        classroom = _get_classroom_or_404(db, data.classroom_id)
+        if classroom.institution_id != institution.id:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Aula no encontrada")
     duplicate = db.scalar(
         select(Salon).where(
             Salon.period_id == data.period_id,
@@ -651,8 +749,13 @@ def update_salon(
     data: SalonCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     salon = _get_salon_or_404(db, salon_id)
+    if salon.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Salón no encontrado"
+        )
     for field, value in data.model_dump().items():
         setattr(salon, field, value)
     db.commit()
@@ -665,8 +768,13 @@ def delete_salon(
     salon_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     salon = _get_salon_or_404(db, salon_id)
+    if salon.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Salón no encontrado"
+        )
     db.delete(salon)
     db.commit()
     return Message(detail="Salón eliminado")

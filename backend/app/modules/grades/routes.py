@@ -8,8 +8,8 @@ matrícula); `evaluaciones` cuelgan de un curso/grupo/período y de un
 - `GET /grades` y `POST /grades/bulk` conservan su contrato para que la
   página Notas no cambie, pero leen/escriben en las tablas nuevas.
 - Se agregan CRUD de tipos de evaluación, evaluaciones y subperíodos.
-- Los endpoints individuales `/grades/{id}` siguen operando sobre la
-  tabla legacy `grades` (histórico).
+- (Fase I) La tabla legacy `grades` y sus endpoints individuales fueron
+  eliminados: el frontend no los usa y el backfill ya migró sus datos.
 """
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select, text
@@ -17,13 +17,13 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
+from app.core.tenant import get_active_institution
 from app.modules.academics.models import Salon, Subject
 from app.modules.audit.services import registrar_auditoria
 from app.modules.auth.models import User
 from app.modules.grades.models import (
     Evaluation,
     EvaluationType,
-    Grade,
     GradeNote,
     Subperiod,
 )
@@ -33,7 +33,6 @@ from app.modules.grades.schemas import (
     EvaluationTypeCreate,
     EvaluationTypeUpdate,
     GradeBulkCreate,
-    GradeOut,
     GradeUpsert,
     Message,
     SubperiodCreate,
@@ -46,7 +45,7 @@ from app.modules.grades.services import (
     obtener_tipo,
 )
 from app.modules.institutions.models import AcademicPeriod, Institution
-from app.modules.students.models import Enrollment
+from app.modules.students.models import Enrollment, Student
 
 router = APIRouter(prefix="/grades", tags=["Notas y calificaciones"])
 
@@ -63,6 +62,9 @@ CAMPOS_LEGACY = (
 
 
 def _get_institution(db: Session) -> Institution:
+    # Fase I: la institución activa la resuelve la dependencia
+    # `get_active_institution` (multitenant). Se conserva solo como utilidad
+    # para código que no corre bajo un request HTTP.
     institution = db.scalar(select(Institution).order_by(Institution.id).limit(1))
     if institution is None:
         raise HTTPException(
@@ -72,28 +74,17 @@ def _get_institution(db: Session) -> Institution:
     return institution
 
 
-def _min_pass_value(db: Session) -> float | None:
-    """Nota mínima aprobatoria de la escala de notas de la institución."""
+def _min_pass_value(db: Session, institution_id: int) -> float | None:
+    """Nota mínima aprobatoria de la escala de notas de la institución activa."""
     from app.modules.institutions.models import GradingScale
 
-    scale = db.scalar(select(GradingScale).order_by(GradingScale.id).limit(1))
-    return scale.min_pass_value if scale else None
-
-
-def _compute_out(grade: Grade, min_pass_value: float | None) -> GradeOut:
-    """(Legacy) promedio y estado de un registro de la tabla `grades`."""
-    out = GradeOut.model_validate(grade)
-    partials = [p for p in (grade.partial_one, grade.partial_two, grade.partial_three) if p is not None]
-    out.missing_partials = sum(
-        1 for p in (grade.partial_one, grade.partial_two, grade.partial_three) if p is None
+    scale = db.scalar(
+        select(GradingScale)
+        .where(GradingScale.institution_id == institution_id)
+        .order_by(GradingScale.id)
+        .limit(1)
     )
-    if grade.final_note is not None:
-        out.average = round(grade.final_note, 2)
-    elif partials:
-        out.average = round(sum(partials) / len(partials), 2)
-    if out.average is not None and min_pass_value is not None:
-        out.passed = out.average >= min_pass_value
-    return out
+    return scale.min_pass_value if scale else None
 
 
 # --------------------------------- VISTAS Fase F -----------------------------
@@ -184,11 +175,16 @@ def list_grades(
     enrollment_id: int | None = None,
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
     """Lista notas (desde `notas`). Filtros académicos vía matrículas."""
     enrollment_ids: list[int] | None = None
     if period_id or program_id or grade_id:
-        eq = select(Enrollment.id)
+        eq = (
+            select(Enrollment.id)
+            .join(Student, Enrollment.student_id == Student.id)
+            .where(Student.institution_id == institution.id)
+        )
         if period_id:
             eq = eq.where(Enrollment.period_id == period_id)
         if program_id:
@@ -199,7 +195,7 @@ def list_grades(
         if not enrollment_ids:
             return []
 
-    min_pass = _min_pass_value(db)
+    min_pass = _min_pass_value(db, institution.id)
     pares = _pares_con_notas(
         db,
         subject_id=subject_id,
@@ -218,18 +214,22 @@ def bulk_create_grades(
     data: GradeBulkCreate,
     db: Session = Depends(get_db),
     _teacher: User = Depends(teacher_roles),
+    institution: Institution = Depends(get_active_institution),
 ):
     """Crea o actualiza (upsert) notas por estudiante escribiendo en `notas`."""
-    institution = _get_institution(db)
     pares: list[tuple[int, int]] = []
     for item in data.items:
         enrollment = db.get(Enrollment, item.enrollment_id)
-        if enrollment is None:
+        if (
+            enrollment is None
+            or enrollment.student.institution_id != institution.id
+        ):
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND,
                 f"Matrícula {item.enrollment_id} no encontrada",
             )
-        if db.get(Subject, item.subject_id) is None:
+        subject = db.get(Subject, item.subject_id)
+        if subject is None or subject.institution_id != institution.id:
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND,
                 f"Materia {item.subject_id} no encontrada",
@@ -282,7 +282,7 @@ def bulk_create_grades(
         pares.append((item.enrollment_id, item.subject_id))
 
     db.commit()
-    min_pass = _min_pass_value(db)
+    min_pass = _min_pass_value(db, institution.id)
     return [_grade_dict(db, enr, subj, min_pass) for enr, subj in pares]
 
 
@@ -302,8 +302,8 @@ def _evaluation_type_dict(t: EvaluationType) -> dict:
 def list_evaluation_types(
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    institution = _get_institution(db)
     types = db.scalars(
         select(EvaluationType)
         .where(EvaluationType.institution_id == institution.id)
@@ -317,8 +317,8 @@ def create_evaluation_type(
     data: EvaluationTypeCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    institution = _get_institution(db)
     if obtener_tipo(db, institution.id, data.code) is not None:
         raise HTTPException(
             status.HTTP_409_CONFLICT, f"Ya existe el tipo '{data.code}'"
@@ -341,9 +341,10 @@ def update_evaluation_type(
     data: EvaluationTypeUpdate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     etype = db.get(EvaluationType, type_id)
-    if etype is None:
+    if etype is None or etype.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Tipo de evaluación no encontrado")
     for field, value in data.model_dump(exclude_unset=True).items():
         setattr(etype, field, value)
@@ -357,9 +358,10 @@ def delete_evaluation_type(
     type_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     etype = db.get(EvaluationType, type_id)
-    if etype is None:
+    if etype is None or etype.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Tipo de evaluación no encontrado")
     if db.scalar(
         select(Evaluation.id).where(Evaluation.evaluation_type_id == type_id).limit(1)
@@ -411,8 +413,11 @@ def list_evaluations(
     salon_id: int | None = None,
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    query = select(Evaluation)
+    query = select(Evaluation).where(
+        Evaluation.institution_id == institution.id
+    )
     if period_id:
         query = query.where(Evaluation.period_id == period_id)
     if subject_id:
@@ -428,20 +433,28 @@ def create_evaluation(
     data: EvaluationCreate,
     db: Session = Depends(get_db),
     _teacher: User = Depends(teacher_roles),
+    institution: Institution = Depends(get_active_institution),
 ):
-    institution = _get_institution(db)
-    if db.get(Subject, data.subject_id) is None:
+    subject = db.get(Subject, data.subject_id)
+    if subject is None or subject.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Materia no encontrada")
     etype = db.get(EvaluationType, data.evaluation_type_id)
-    if etype is None:
+    if etype is None or etype.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Tipo de evaluación no encontrado")
-    if data.salon_id is not None and db.get(Salon, data.salon_id) is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Salón no encontrado")
+    if data.salon_id is not None:
+        salon = db.get(Salon, data.salon_id)
+        if salon is None or salon.institution_id != institution.id:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Salón no encontrado")
 
     period_id = data.period_id
     if period_id is None:
         active = db.scalar(
-            select(AcademicPeriod).where(AcademicPeriod.is_active.is_(True)).limit(1)
+            select(AcademicPeriod)
+            .where(
+                AcademicPeriod.is_active.is_(True),
+                AcademicPeriod.institution_id == institution.id,
+            )
+            .limit(1)
         )
         if active is None:
             raise HTTPException(
@@ -477,10 +490,11 @@ def register_evaluation_notas(
     data: EvaluationNotasCreate,
     db: Session = Depends(get_db),
     teacher: User = Depends(teacher_roles),
+    institution: Institution = Depends(get_active_institution),
 ):
     """Registra (upsert) notas de una evaluación para varias matrículas."""
     evaluation = db.get(Evaluation, evaluation_id)
-    if evaluation is None:
+    if evaluation is None or evaluation.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Evaluación no encontrada")
     if evaluation.subperiod_id:
         subperiod = db.get(Subperiod, evaluation.subperiod_id)
@@ -489,11 +503,14 @@ def register_evaluation_notas(
                 status.HTTP_400_BAD_REQUEST,
                 f"El subperíodo '{subperiod.name}' está cerrado",
             )
-    min_pass = _min_pass_value(db)
+    min_pass = _min_pass_value(db, institution.id)
     pares: list[tuple[int, int]] = []
     for item in data.items:
         enrollment = db.get(Enrollment, item.enrollment_id)
-        if enrollment is None:
+        if (
+            enrollment is None
+            or enrollment.student.institution_id != institution.id
+        ):
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND,
                 f"Matrícula {item.enrollment_id} no encontrada",
@@ -536,8 +553,11 @@ def list_subperiods(
     period_id: int | None = None,
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    query = select(Subperiod)
+    query = select(Subperiod).where(
+        Subperiod.institution_id == institution.id
+    )
     if period_id:
         query = query.where(Subperiod.period_id == period_id)
     subperiods = db.scalars(
@@ -561,10 +581,10 @@ def create_subperiod(
     data: SubperiodCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    institution = _get_institution(db)
     period = db.get(AcademicPeriod, data.period_id)
-    if period is None:
+    if period is None or period.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Período no encontrado")
     if db.scalar(
         select(Subperiod.id).where(
@@ -607,9 +627,11 @@ def close_subperiod(
     subperiod_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     """Cierra un subperíodo invocando `sp_cerrar_subperiodo` (congela notas)."""
-    if db.get(Subperiod, subperiod_id) is None:
+    subperiod = db.get(Subperiod, subperiod_id)
+    if subperiod is None or subperiod.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Subperíodo no encontrado")
     db.execute(
         text("SELECT sp_cerrar_subperiodo(:sid)"),
@@ -618,48 +640,3 @@ def close_subperiod(
     db.commit()
     subperiod = db.get(Subperiod, subperiod_id)
     return Message(detail=f"Subperíodo '{subperiod.name}' cerrado")
-
-
-# ----------------------- Endpoints individuales (legacy) ----------------------
-
-@router.get("/{grade_id}", response_model=GradeOut)
-def get_grade(
-    grade_id: int,
-    db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
-):
-    grade = db.get(Grade, grade_id)
-    if grade is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Nota no encontrada")
-    return _compute_out(grade, _min_pass_value(db))
-
-
-@router.put("/{grade_id}", response_model=GradeOut)
-def update_grade(
-    grade_id: int,
-    data: GradeUpsert,
-    db: Session = Depends(get_db),
-    _teacher: User = Depends(teacher_roles),
-):
-    grade = db.get(Grade, grade_id)
-    if grade is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Nota no encontrada")
-    for field in ("partial_one", "partial_two", "partial_three", "final_note", "comment"):
-        setattr(grade, field, getattr(data, field))
-    db.commit()
-    db.refresh(grade)
-    return _compute_out(grade, _min_pass_value(db))
-
-
-@router.delete("/{grade_id}", response_model=Message)
-def delete_grade(
-    grade_id: int,
-    db: Session = Depends(get_db),
-    _admin: User = Depends(admin_only),
-):
-    grade = db.get(Grade, grade_id)
-    if grade is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Nota no encontrada")
-    db.delete(grade)
-    db.commit()
-    return Message(detail="Nota eliminada")

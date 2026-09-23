@@ -1,7 +1,5 @@
 """Esquemas Pydantic del módulo Notas y Calificaciones."""
-from datetime import datetime
-
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from app.modules.grades.models import TIPOS_NOTAS
 
@@ -72,27 +70,6 @@ class GradeUpsert(BaseModel):
 class GradeBulkCreate(BaseModel):
     """Lista de notas para registrar (upsert) de una vez."""
     items: list[GradeUpsert]
-
-
-class GradeRead(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    enrollment_id: int
-    subject_id: int
-    partial_one: float | None
-    partial_two: float | None
-    partial_three: float | None
-    final_note: float | None
-    comment: str | None
-    recorded_at: datetime
-
-
-class GradeOut(GradeRead):
-    """GradeRead + promedio calculado y estado aprobado/desaprobado."""
-    average: float | None = None
-    passed: bool | None = None
-    missing_partials: int = 0
 
 
 class Message(BaseModel):

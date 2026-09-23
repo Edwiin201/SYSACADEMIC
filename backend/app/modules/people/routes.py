@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
+from app.core.tenant import get_active_institution
 from app.modules.auth.models import User
 from app.modules.institutions.models import Institution
 from app.modules.people.models import Guardian, Person, StudentGuardian, Teacher
@@ -84,8 +85,13 @@ def _guardian_dict(db: Session, guardian: Guardian) -> dict:
 def list_docentes(
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    teachers = db.scalars(select(Teacher).order_by(Teacher.id)).all()
+    teachers = db.scalars(
+        select(Teacher)
+        .where(Teacher.institution_id == institution.id)
+        .order_by(Teacher.id)
+    ).all()
     return [_teacher_dict(db, t) for t in teachers]
 
 
@@ -94,8 +100,8 @@ def create_docente(
     data: TeacherCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    institution = _get_institution(db)
     persona = obtener_o_crear_persona(
         db,
         document_type=data.document_type,
@@ -141,9 +147,10 @@ def update_docente(
     data: TeacherUpdate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     teacher = db.get(Teacher, teacher_id)
-    if teacher is None:
+    if teacher is None or teacher.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Docente no encontrado")
     persona = db.get(Person, teacher.person_id)
     changes = data.model_dump(exclude_unset=True)
@@ -163,9 +170,10 @@ def delete_docente(
     teacher_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     teacher = db.get(Teacher, teacher_id)
-    if teacher is None:
+    if teacher is None or teacher.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Docente no encontrado")
     db.delete(teacher)
     db.commit()
@@ -177,8 +185,13 @@ def delete_docente(
 def list_apoderados(
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    guardians = db.scalars(select(Guardian).order_by(Guardian.id)).all()
+    guardians = db.scalars(
+        select(Guardian)
+        .where(Guardian.institution_id == institution.id)
+        .order_by(Guardian.id)
+    ).all()
     return [_guardian_dict(db, g) for g in guardians]
 
 
@@ -187,8 +200,8 @@ def create_apoderado(
     data: GuardianCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    institution = _get_institution(db)
     persona = obtener_o_crear_persona(
         db,
         document_type=data.document_type,
@@ -244,9 +257,10 @@ def update_apoderado(
     data: GuardianUpdate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     guardian = db.get(Guardian, guardian_id)
-    if guardian is None:
+    if guardian is None or guardian.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Apoderado no encontrado")
     persona = db.get(Person, guardian.person_id)
     changes = data.model_dump(exclude_unset=True)
@@ -266,9 +280,10 @@ def delete_apoderado(
     guardian_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     guardian = db.get(Guardian, guardian_id)
-    if guardian is None:
+    if guardian is None or guardian.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Apoderado no encontrado")
     db.delete(guardian)
     db.commit()

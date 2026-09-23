@@ -40,9 +40,6 @@ class Schedule(Base):
     subject_id: Mapped[int] = mapped_column(
         ForeignKey("subjects.id", ondelete="CASCADE"), index=True
     )
-    teacher_user_id: Mapped[int | None] = mapped_column(
-        ForeignKey("users.id", ondelete="SET NULL"), index=True
-    )
     # Asignación docente de la que cuelga este horario (Fase E)
     assignment_id: Mapped[int | None] = mapped_column(
         ForeignKey("teacher_assignments.id", ondelete="SET NULL"), index=True

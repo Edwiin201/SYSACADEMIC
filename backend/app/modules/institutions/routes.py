@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
+from app.core.tenant import get_active_institution
 from app.modules.auth.models import User
 from app.modules.institutions.models import (
     AcademicPeriod,
@@ -33,6 +34,20 @@ from app.modules.institutions.schemas import (
 router = APIRouter(tags=["Instituciones y configuración"])
 
 admin_only = require_roles("admin")
+
+
+def _es_superadmin(user: User) -> bool:
+    return bool(user.role_obj and user.role_obj.code == "SUPERADMIN")
+
+
+def _superadmin_only(user: User = Depends(get_current_user)) -> User:
+    """Gestionar instituciones (crear/editar) es exclusivo del SUPERADMIN."""
+    if not _es_superadmin(user):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Solo el superadministrador puede gestionar instituciones",
+        )
+    return user
 
 
 def _get_institution_or_404(db: Session, institution_id: int) -> Institution:
@@ -59,17 +74,39 @@ def _get_scale_or_404(db: Session, scale_id: int) -> GradingScale:
 # ── Institución ───────────────────────────────────────────────────
 @router.get("/institutions/current", response_model=InstitutionRead)
 def get_current_institution(
-    db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    """Devuelve la institución del sistema (la primera registrada)."""
-    institution = db.scalar(select(Institution).order_by(Institution.id).limit(1))
-    if institution is None:
-        raise HTTPException(
-            status.HTTP_404_NOT_FOUND,
-            "Aún no se ha configurado la institución. Créala con POST /institutions",
-        )
+    """Institución activa del usuario (multitenant, Fase I).
+
+    - SUPERADMIN: la que indique `X-Institution-Id` o la primera.
+    - Usuarios institucionales: siempre su propia institución.
+    """
     return institution
+
+
+@router.get("/institutions/active", response_model=InstitutionRead)
+def get_active_institution_endpoint(
+    institution: Institution = Depends(get_active_institution),
+):
+    """Alias explícito de la institución activa (para el superadmin)."""
+    return institution
+
+
+@router.get("/institutions", response_model=list[InstitutionRead])
+def list_institutions(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Lista instituciones: SUPERADMIN ve todas; los demás solo la suya."""
+    if _es_superadmin(user):
+        return db.scalars(
+            select(Institution).order_by(Institution.id)
+        ).all()
+    return db.scalars(
+        select(Institution)
+        .where(Institution.id == user.institution_id)
+        .order_by(Institution.id)
+    ).all()
 
 
 @router.post(
@@ -80,9 +117,13 @@ def get_current_institution(
 def create_institution(
     data: InstitutionCreate,
     db: Session = Depends(get_db),
-    _admin: User = Depends(admin_only),
+    _superadmin: User = Depends(_superadmin_only),
 ):
-    """Crea la institución educativa (universidad o colegio)."""
+    """Crea una institución educativa (universidad o colegio).
+
+    Multitenant (Fase I): exclusivo del SUPERADMIN; cada institución
+    aísla sus períodos, salones, estudiantes, pagos y notas.
+    """
     if data.ruc:
         exists = db.scalar(select(Institution).where(Institution.ruc == data.ruc))
         if exists:
@@ -99,7 +140,7 @@ def update_institution(
     institution_id: int,
     data: InstitutionUpdate,
     db: Session = Depends(get_db),
-    _admin: User = Depends(admin_only),
+    _superadmin: User = Depends(_superadmin_only),
 ):
     institution = _get_institution_or_404(db, institution_id)
     for field, value in data.model_dump().items():
@@ -114,8 +155,13 @@ def update_institution(
 def list_periods(
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    return db.scalars(select(AcademicPeriod).order_by(AcademicPeriod.start_date)).all()
+    return db.scalars(
+        select(AcademicPeriod)
+        .where(AcademicPeriod.institution_id == institution.id)
+        .order_by(AcademicPeriod.start_date)
+    ).all()
 
 
 @router.post(
@@ -127,13 +173,8 @@ def create_period(
     data: AcademicPeriodCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    institution = db.scalar(select(Institution).order_by(Institution.id).limit(1))
-    if institution is None:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            "Primero debes configurar la institución",
-        )
     period = AcademicPeriod(institution_id=institution.id, **data.model_dump())
     db.add(period)
     db.commit()
@@ -147,8 +188,13 @@ def update_period(
     data: AcademicPeriodCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     period = _get_period_or_404(db, period_id)
+    if period.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Período académico no encontrado"
+        )
     for field, value in data.model_dump().items():
         setattr(period, field, value)
     db.commit()
@@ -161,8 +207,13 @@ def delete_period(
     period_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     period = _get_period_or_404(db, period_id)
+    if period.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Período académico no encontrado"
+        )
     db.delete(period)
     db.commit()
     return Message(detail="Período académico eliminado")
@@ -173,8 +224,13 @@ def delete_period(
 def list_scales(
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    return db.scalars(select(GradingScale).order_by(GradingScale.id)).all()
+    return db.scalars(
+        select(GradingScale)
+        .where(GradingScale.institution_id == institution.id)
+        .order_by(GradingScale.id)
+    ).all()
 
 
 @router.post(
@@ -186,13 +242,8 @@ def create_scale(
     data: GradingScaleCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    institution = db.scalar(select(Institution).order_by(Institution.id).limit(1))
-    if institution is None:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            "Primero debes configurar la institución",
-        )
     scale = GradingScale(institution_id=institution.id, **data.model_dump())
     db.add(scale)
     db.commit()
@@ -206,8 +257,13 @@ def update_scale(
     data: GradingScaleCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     scale = _get_scale_or_404(db, scale_id)
+    if scale.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Escala de notas no encontrada"
+        )
     for field, value in data.model_dump().items():
         setattr(scale, field, value)
     db.commit()
@@ -220,16 +276,26 @@ def delete_scale(
     scale_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     scale = _get_scale_or_404(db, scale_id)
+    if scale.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Escala de notas no encontrada"
+        )
     db.delete(scale)
     db.commit()
     return Message(detail="Escala de notas eliminada")
 
 
 # ── Configuración institucional (Fase H) ──────────────────────────
-def _get_config_or_404(db: Session) -> InstitutionConfig:
-    config = db.scalar(select(InstitutionConfig).order_by(InstitutionConfig.id).limit(1))
+def _get_config_or_404(db: Session, institution: Institution) -> InstitutionConfig:
+    config = db.scalar(
+        select(InstitutionConfig)
+        .where(InstitutionConfig.institution_id == institution.id)
+        .order_by(InstitutionConfig.id)
+        .limit(1)
+    )
     if config is None:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND,
@@ -243,9 +309,10 @@ def _get_config_or_404(db: Session) -> InstitutionConfig:
 def get_institution_config(
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
     """Configuración institucional (notas, moneda, tipo de período)."""
-    return _get_config_or_404(db)
+    return _get_config_or_404(db, institution)
 
 
 @router.put("/institutions/config", response_model=InstitutionConfigRead)
@@ -253,8 +320,9 @@ def update_institution_config(
     data: InstitutionConfigUpdate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    config = _get_config_or_404(db)
+    config = _get_config_or_404(db, institution)
     for field, value in data.model_dump().items():
         setattr(config, field, value)
     db.commit()

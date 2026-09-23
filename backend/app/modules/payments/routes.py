@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
+from app.core.tenant import get_active_institution
 from app.modules.audit.services import registrar_auditoria
 from app.modules.auth.models import User
 from app.modules.institutions.models import AcademicPeriod, Institution
@@ -49,16 +50,6 @@ from app.modules.students.models import Enrollment, Student
 router = APIRouter(prefix="/payments", tags=["Pagos y cobros"])
 
 admin_only = require_roles("admin")
-
-
-def _get_institution(db: Session) -> Institution:
-    institution = db.scalar(select(Institution).order_by(Institution.id).limit(1))
-    if institution is None:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            "Primero debes configurar la institución",
-        )
-    return institution
 
 
 def _concept_or_404(db: Session, concept_id: int) -> PaymentConcept:
@@ -168,9 +159,12 @@ def _calcular_descuento_cuenta(
 def list_concepts(
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
     return db.scalars(
-        select(PaymentConcept).order_by(PaymentConcept.id)
+        select(PaymentConcept)
+        .where(PaymentConcept.institution_id == institution.id)
+        .order_by(PaymentConcept.id)
     ).all()
 
 
@@ -183,10 +177,13 @@ def create_concept(
     data: PaymentConceptCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    institution = _get_institution(db)
     duplicate = db.scalar(
-        select(PaymentConcept).where(PaymentConcept.code == data.code)
+        select(PaymentConcept).where(
+            PaymentConcept.code == data.code,
+            PaymentConcept.institution_id == institution.id,
+        )
     )
     if duplicate:
         raise HTTPException(
@@ -206,8 +203,13 @@ def update_concept(
     data: PaymentConceptCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     concept = _concept_or_404(db, concept_id)
+    if concept.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Concepto de pago no encontrado"
+        )
     for field, value in data.model_dump().items():
         setattr(concept, field, value)
     db.commit()
@@ -220,8 +222,13 @@ def delete_concept(
     concept_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     concept = _concept_or_404(db, concept_id)
+    if concept.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Concepto de pago no encontrado"
+        )
     db.delete(concept)
     db.commit()
     return Message(detail="Concepto de pago eliminado")
@@ -236,8 +243,11 @@ def list_payments(
     status_filter: str | None = None,
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    query = select(Receivable)
+    query = select(Receivable).where(
+        Receivable.institution_id == institution.id
+    )
     if period_id:
         query = query.where(Receivable.period_id == period_id)
     if status_filter:
@@ -267,13 +277,18 @@ def create_payment(
     data: PaymentCreate,
     db: Session = Depends(get_db),
     admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    institution = _get_institution(db)
     enrollment = db.get(Enrollment, data.enrollment_id)
-    if enrollment is None:
+    if enrollment is None or enrollment.student.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Matrícula no encontrada")
-    _concept_or_404(db, data.concept_id)
-    if db.get(AcademicPeriod, data.period_id) is None:
+    concept = _concept_or_404(db, data.concept_id)
+    if concept.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Concepto de pago no encontrado"
+        )
+    period = db.get(AcademicPeriod, data.period_id)
+    if period is None or period.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Período no encontrado")
 
     duplicate = db.scalar(
@@ -334,22 +349,30 @@ def generate_payments(
     data: PaymentGenerate,
     db: Session = Depends(get_db),
     admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     """Genera cuentas por cobrar en masa para los matriculados activos.
 
     (Fase H) Aplica el descuento por beca al emitir cada cuenta
     (`fn_calcular_descuento_cuenta`).
     """
-    institution = _get_institution(db)
     concept = _concept_or_404(db, data.concept_id)
-    if db.get(AcademicPeriod, data.period_id) is None:
+    if concept.institution_id != institution.id:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "Concepto de pago no encontrado"
+        )
+    period = db.get(AcademicPeriod, data.period_id)
+    if period is None or period.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Período no encontrado")
 
     amount = data.amount if data.amount is not None else concept.default_amount
     enrollments = db.scalars(
-        select(Enrollment).where(
+        select(Enrollment)
+        .join(Student, Enrollment.student_id == Student.id)
+        .where(
             Enrollment.period_id == data.period_id,
             Enrollment.status == "activo",
+            Student.institution_id == institution.id,
         )
     ).all()
 
@@ -424,6 +447,7 @@ def pay_payment(
     data: PaymentPay,
     db: Session = Depends(get_db),
     admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     """Registra un abono invocando `sp_registrar_pago` (Fase I).
 
@@ -431,7 +455,7 @@ def pay_payment(
     crea `pagos` + `pago_detalles` y recalcula saldo/estado de la cuenta.
     """
     cuenta = db.get(Receivable, payment_id)
-    if cuenta is None:
+    if cuenta is None or cuenta.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Cobro no encontrado")
     if cuenta.estado == "anulado":
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "El cobro está anulado")
@@ -487,9 +511,10 @@ def update_payment(
     data: PaymentCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     cuenta = db.get(Receivable, payment_id)
-    if cuenta is None:
+    if cuenta is None or cuenta.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Cobro no encontrado")
     abonado = round(cuenta.monto_original - cuenta.saldo, 2)
     cuenta.enrollment_id = data.enrollment_id
@@ -509,9 +534,10 @@ def delete_payment(
     payment_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     cuenta = db.get(Receivable, payment_id)
-    if cuenta is None:
+    if cuenta is None or cuenta.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Cobro no encontrado")
     if db.scalar(
         select(PaymentRecordDetail.id).where(
@@ -534,11 +560,14 @@ def list_payment_records(
     program_id: int | None = None,
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
     """Historial de pagos registrados con sus abonos por concepto."""
     query = (
         select(PaymentRecord)
         .join(Enrollment, PaymentRecord.enrollment_id == Enrollment.id)
+        .join(Student, Enrollment.student_id == Student.id)
+        .where(Student.institution_id == institution.id)
     )
     if period_id:
         query = query.where(Enrollment.period_id == period_id)
@@ -583,8 +612,13 @@ def list_payment_records(
 def list_scholarships(
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    return db.scalars(select(Scholarship).order_by(Scholarship.id)).all()
+    return db.scalars(
+        select(Scholarship)
+        .where(Scholarship.institution_id == institution.id)
+        .order_by(Scholarship.id)
+    ).all()
 
 
 @router.post(
@@ -596,8 +630,8 @@ def create_scholarship(
     data: ScholarshipCreate,
     db: Session = Depends(get_db),
     admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    institution = _get_institution(db)
     beca = Scholarship(institution_id=institution.id, **data.model_dump())
     db.add(beca)
     db.flush()
@@ -621,9 +655,10 @@ def update_scholarship(
     data: ScholarshipCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     beca = db.get(Scholarship, scholarship_id)
-    if beca is None:
+    if beca is None or beca.institution_id != institution.id:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, "Convenio de beca no encontrado"
         )
@@ -639,9 +674,10 @@ def delete_scholarship(
     scholarship_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     beca = db.get(Scholarship, scholarship_id)
-    if beca is None:
+    if beca is None or beca.institution_id != institution.id:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, "Convenio de beca no encontrado"
         )
@@ -665,6 +701,7 @@ def list_benefits(
     period_id: int | None = None,
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
     """Beneficios asignados con nombres de beca y estudiante."""
     rows = db.execute(
@@ -672,6 +709,7 @@ def list_benefits(
         .join(Scholarship, Scholarship.id == StudentBenefit.beca_id)
         .join(Enrollment, Enrollment.id == StudentBenefit.enrollment_id)
         .join(Student, Student.id == StudentBenefit.student_id)
+        .where(Student.institution_id == institution.id)
         .order_by(StudentBenefit.id)
     ).all()
     result = []
@@ -708,14 +746,14 @@ def assign_benefit(
     data: BenefitCreate,
     db: Session = Depends(get_db),
     admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     """Asigna una beca a un estudiante para el período (resuelve la matrícula)."""
-    institution = _get_institution(db)
     student = db.get(Student, data.student_id)
-    if student is None:
+    if student is None or student.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Estudiante no encontrado")
     beca = db.get(Scholarship, data.beca_id)
-    if beca is None:
+    if beca is None or beca.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Convenio de beca no encontrado")
     enrollment = db.scalar(
         select(Enrollment).where(
@@ -786,10 +824,11 @@ def toggle_benefit(
     benefit_id: int,
     db: Session = Depends(get_db),
     admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     """Activa/desactiva la aplicación del beneficio (aplicado)."""
     beneficio = db.get(StudentBenefit, benefit_id)
-    if beneficio is None:
+    if beneficio is None or beneficio.institution_id != institution.id:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, "Beneficio no encontrado"
         )
@@ -817,9 +856,10 @@ def delete_benefit(
     benefit_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     beneficio = db.get(StudentBenefit, benefit_id)
-    if beneficio is None:
+    if beneficio is None or beneficio.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Beneficio no encontrado")
     db.delete(beneficio)
     db.commit()

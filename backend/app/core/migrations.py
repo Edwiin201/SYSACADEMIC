@@ -27,6 +27,16 @@ ALTER_COLUMNS = [
     "ALTER TABLE schedules ADD COLUMN IF NOT EXISTS assignment_id BIGINT",
     # Fase B - el rol legacy se elimina (ahora deriva del rol RBAC)
     "ALTER TABLE users DROP COLUMN IF EXISTS role",
+    # Fase I - limpieza: la columna legacy `teacher_user_id` del horario se
+    # elimina; el docente canónico vive en la asignación (teacher_assignments)
+    "ALTER TABLE schedules DROP COLUMN IF EXISTS teacher_user_id",
+]
+
+# Tablas legacy eliminadas en la Fase I (drop idempotente)
+DROP_TABLES = [
+    # Tabla `grades` (histórico de Fase E): desde la Fase F las notas viven
+    # en `notas` por (evaluación, matrícula). El backfill ya migró sus datos.
+    "DROP TABLE IF EXISTS grades",
 ]
 
 # Constraints FK a verificar antes de crear (conname -> sentencia)
@@ -90,6 +100,8 @@ def _fk_exists(conn, table: str, column: str) -> bool:
 def run_migrations() -> None:
     with engine.begin() as conn:
         for statement in ALTER_COLUMNS:
+            conn.execute(text(statement))
+        for statement in DROP_TABLES:
             conn.execute(text(statement))
         for conname, statement in ALTER_FKS:
             table, column = conname.removeprefix("fk_").split("_", 1)
