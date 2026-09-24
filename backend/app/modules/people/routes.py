@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.access_scope import can_access_student
 from app.core.deps import get_current_user, require_roles
 from app.core.tenant import get_active_institution
 from app.modules.auth.models import User
@@ -25,6 +26,34 @@ from app.modules.students.models import Student
 router = APIRouter(prefix="/people", tags=["Personas, docentes y apoderados"])
 
 admin_only = require_roles("admin")
+
+
+@router.get("/my-wards", response_model=list[dict])
+def my_wards(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Estudiantes vinculados al apoderado autenticado."""
+    guardian = db.scalar(select(Guardian).where(Guardian.user_id == user.id))
+    if guardian is None:
+        return []
+    rows = db.execute(
+        select(Student, StudentGuardian)
+        .join(StudentGuardian, StudentGuardian.student_id == Student.id)
+        .where(StudentGuardian.guardian_id == guardian.id)
+        .order_by(Student.last_name, Student.first_name)
+    ).all()
+    return [
+        {
+            "id": student.id,
+            "first_name": student.first_name,
+            "last_name": student.last_name,
+            "document_number": student.document_number,
+            "relationship": link.relationship,
+            "is_primary_contact": link.is_primary_contact,
+        }
+        for student, link in rows
+    ]
 
 
 def _get_institution(db: Session) -> Institution:
@@ -84,14 +113,15 @@ def _guardian_dict(db: Session, guardian: Guardian) -> dict:
 @router.get("/docentes", response_model=list[dict])
 def list_docentes(
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
     institution: Institution = Depends(get_active_institution),
 ):
-    teachers = db.scalars(
-        select(Teacher)
-        .where(Teacher.institution_id == institution.id)
-        .order_by(Teacher.id)
-    ).all()
+    query = select(Teacher).where(Teacher.institution_id == institution.id)
+    if user.role_code == "DOCENTE":
+        query = query.where(Teacher.user_id == user.id)
+    elif user.role_code not in ("SUPERADMIN", "ADMIN_INSTITUCION"):
+        return []
+    teachers = db.scalars(query.order_by(Teacher.id)).all()
     return [_teacher_dict(db, t) for t in teachers]
 
 
@@ -184,14 +214,15 @@ def delete_docente(
 @router.get("/guardians", response_model=list[dict])
 def list_apoderados(
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
     institution: Institution = Depends(get_active_institution),
 ):
-    guardians = db.scalars(
-        select(Guardian)
-        .where(Guardian.institution_id == institution.id)
-        .order_by(Guardian.id)
-    ).all()
+    query = select(Guardian).where(Guardian.institution_id == institution.id)
+    if user.role_code == "APODERADO":
+        query = query.where(Guardian.user_id == user.id)
+    elif user.role_code not in ("SUPERADMIN", "ADMIN_INSTITUCION"):
+        return []
+    guardians = db.scalars(query.order_by(Guardian.id)).all()
     return [_guardian_dict(db, g) for g in guardians]
 
 
@@ -295,10 +326,12 @@ def delete_apoderado(
 def list_guardians_of_student(
     student_id: int,
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
 ):
     if db.get(Student, student_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Estudiante no encontrado")
+    if not can_access_student(db, user, student_id):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "No puedes consultar este estudiante")
     rows = db.scalars(
         select(StudentGuardian)
         .where(StudentGuardian.student_id == student_id)

@@ -24,7 +24,7 @@ def list_audit(
     operacion: str | None = None,
     limit: int = Query(default=100, ge=1, le=500),
     db: Session = Depends(get_db),
-    _admin: User = Depends(admin_only),
+    admin: User = Depends(admin_only),
 ):
     """Historial de auditoría (más reciente primero), con filtros opcionales."""
     if operacion and operacion.upper() not in OPERACIONES_VALIDAS:
@@ -33,6 +33,8 @@ def list_audit(
             f"Operación inválida. Use: {', '.join(OPERACIONES_VALIDAS)}",
         )
     query = select(AuditLog)
+    if admin.role_code != "SUPERADMIN":
+        query = query.where(AuditLog.institution_id == admin.institution_id)
     if tabla:
         query = query.where(AuditLog.tabla == tabla)
     if operacion:

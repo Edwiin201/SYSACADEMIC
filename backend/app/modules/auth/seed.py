@@ -66,9 +66,12 @@ PERMISOS_POR_ROL = {
 
 # Rol legacy de la app (users.role) <-> codigo RBAC
 ROLE_LEGACY_A_CODIGO = {
-    "admin": "SUPERADMIN",
+    "super_admin": "SUPERADMIN",
+    "admin_institucional": "ADMIN_INSTITUCION",
+    "admin": "ADMIN_INSTITUCION",
     "docente": "DOCENTE",
     "estudiante": "ESTUDIANTE",
+    "apoderado": "APODERADO",
     "representante": "APODERADO",
 }
 CODIGO_A_ROLE_LEGACY = {v: k for k, v in ROLE_LEGACY_A_CODIGO.items()}

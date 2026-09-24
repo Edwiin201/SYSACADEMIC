@@ -44,7 +44,7 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
 def create_user(
     data: UserCreate,
     db: Session = Depends(get_db),
-    _admin: User = Depends(require_roles("admin")),
+    creator: User = Depends(require_roles("admin")),
 ):
     """Crea un usuario nuevo. Solo accesible para administradores."""
     exists = db.scalar(
@@ -56,17 +56,29 @@ def create_user(
         raise HTTPException(
             status.HTTP_409_CONFLICT, "El nombre de usuario o el email ya existen"
         )
-    rol = db.scalar(
-        select(Role).where(Role.code == codigo_para_usuario(data.role))
+    target_role_code = codigo_para_usuario(data.role)
+    if target_role_code == "SUPERADMIN" and creator.role_code != "SUPERADMIN":
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Solo un superadministrador puede crear otro superadministrador",
+        )
+    rol = db.scalar(select(Role).where(Role.code == target_role_code))
+    institucion = (
+        db.get(Institution, creator.institution_id)
+        if creator.institution_id is not None
+        else db.scalar(select(Institution).limit(1))
     )
-    institucion = db.scalar(select(Institution).limit(1))
     user = User(
         username=data.username,
         email=data.email,
         full_name=data.full_name,
         hashed_password=hash_password(data.password),
         role_id=rol.id if rol else None,
-        institution_id=None if data.role == "admin" else (institucion.id if institucion else None),
+        institution_id=(
+            None
+            if target_role_code == "SUPERADMIN"
+            else (institucion.id if institucion else None)
+        ),
     )
     db.add(user)
     db.commit()
@@ -77,7 +89,10 @@ def create_user(
 @router.get("/users", response_model=list[UserRead])
 def list_users(
     db: Session = Depends(get_db),
-    _admin: User = Depends(require_roles("admin")),
+    admin: User = Depends(require_roles("admin")),
 ):
     """Lista todos los usuarios. Solo accesible para administradores."""
-    return db.scalars(select(User).order_by(User.id)).all()
+    query = select(User)
+    if admin.role_code != "SUPERADMIN":
+        query = query.where(User.institution_id == admin.institution_id)
+    return db.scalars(query.order_by(User.id)).all()

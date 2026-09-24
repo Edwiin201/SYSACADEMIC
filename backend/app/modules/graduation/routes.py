@@ -9,7 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.deps import get_current_user, require_roles
+from app.core.deps import require_permission, require_roles
+from app.core.tenant import get_active_institution
 from app.modules.audit.services import registrar_auditoria
 from app.modules.auth.models import User
 from app.modules.graduation.models import GraduationRecord
@@ -21,16 +22,7 @@ from app.modules.students.models import Enrollment
 router = APIRouter(prefix="/graduations", tags=["Egreso"])
 
 admin_only = require_roles("admin")
-
-
-def _get_institution(db: Session) -> Institution:
-    institution = db.scalar(select(Institution).order_by(Institution.id).limit(1))
-    if institution is None:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            "Primero debes configurar la institución",
-        )
-    return institution
+report_access = require_permission("reportes:consultar")
 
 
 def _get_enrollment_or_404(db: Session, enrollment_id: int) -> Enrollment:
@@ -49,12 +41,14 @@ def list_graduations(
     period_id: int | None = None,
     program_id: int | None = None,
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    _report_user: User = Depends(report_access),
+    institution: Institution = Depends(get_active_institution),
 ):
     """Expedientes de egreso registrados."""
     query = (
         select(GraduationRecord)
         .join(Enrollment, GraduationRecord.enrollment_id == Enrollment.id)
+        .where(GraduationRecord.institution_id == institution.id)
     )
     if period_id:
         query = query.where(Enrollment.period_id == period_id)
@@ -86,10 +80,12 @@ def create_graduation(
     data: GraduationCreate,
     db: Session = Depends(get_db),
     admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
     """Calcula y registra el expediente de egreso de una matrícula."""
-    institution = _get_institution(db)
     enrollment = _get_enrollment_or_404(db, data.enrollment_id)
+    if enrollment.student.institution_id != institution.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Matrícula no encontrada")
 
     promedio, aprobados, totales, detalle = calcular_egreso(
         db, data.enrollment_id
@@ -152,11 +148,12 @@ def create_graduation(
 def graduation_detail(
     graduation_id: int,
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    _report_user: User = Depends(report_access),
+    institution: Institution = Depends(get_active_institution),
 ):
     """Detalle de un expediente con el desglose por curso."""
     record = db.get(GraduationRecord, graduation_id)
-    if record is None:
+    if record is None or record.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Expediente no encontrado")
     enr = db.get(Enrollment, record.enrollment_id)
     return {

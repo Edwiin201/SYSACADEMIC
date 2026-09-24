@@ -11,7 +11,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.access_scope import scoped_salon_ids
 from app.core.deps import get_current_user, require_roles
+from app.core.tenant import get_active_institution
 from app.modules.academics.models import (
     AcademicProgram,
     GradeLevel,
@@ -31,24 +33,20 @@ router = APIRouter(prefix="/schedules", tags=["Horarios"])
 admin_only = require_roles("admin")
 
 
-def _get_institution(db: Session) -> Institution:
-    institution = db.scalar(select(Institution).order_by(Institution.id).limit(1))
-    if institution is None:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            "Primero debes configurar la institución",
-        )
-    return institution
-
-
-def _get_schedule_or_404(db: Session, schedule_id: int) -> Schedule:
+def _get_schedule_or_404(
+    db: Session, schedule_id: int, institution_id: int | None = None
+) -> Schedule:
     schedule = db.get(Schedule, schedule_id)
-    if schedule is None:
+    if schedule is None or (
+        institution_id is not None and schedule.institution_id != institution_id
+    ):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Horario no encontrado")
     return schedule
 
 
-def _resolve_teacher(db: Session, data: ScheduleCreate) -> int | None:
+def _resolve_teacher(
+    db: Session, data: ScheduleCreate, institution: Institution
+) -> int | None:
     """Devuelve el `teacher_id` canónico (desde la asignación docente).
 
     Fase I: se eliminó la columna legacy `schedules.teacher_user_id`; el
@@ -66,34 +64,38 @@ def _resolve_teacher(db: Session, data: ScheduleCreate) -> int | None:
             teacher_id = teacher.id
     if teacher_id is not None:
         teacher = db.get(Teacher, teacher_id)
-        if teacher is None:
+        if teacher is None or teacher.institution_id != institution.id:
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND, "Docente no encontrado"
             )
     return teacher_id
 
 
-def _schedule_values(db: Session, data: ScheduleCreate) -> dict:
+def _schedule_values(
+    db: Session, data: ScheduleCreate, institution: Institution
+) -> dict:
     """Valida referencias y devuelve las columnas del horario más asignación."""
-    institution = _get_institution(db)
     for fk, model in (
         (data.program_id, AcademicProgram),
         (data.grade_id, GradeLevel),
         (data.subject_id, Subject),
     ):
-        if db.get(model, fk) is None:
+        record = db.get(model, fk)
+        if record is None or record.institution_id != institution.id:
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND, f"{model.__name__} no encontrado (id {fk})"
             )
-    if data.section_id is not None and db.get(Section, data.section_id) is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Sección no encontrada")
+    if data.section_id is not None:
+        section = db.get(Section, data.section_id)
+        if section is None or section.institution_id != institution.id:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Sección no encontrada")
 
-    teacher_id = _resolve_teacher(db, data)
+    teacher_id = _resolve_teacher(db, data, institution)
 
     salon_id = None
     if data.salon_id is not None:
         salon = db.get(Salon, data.salon_id)
-        if salon is None:
+        if salon is None or salon.institution_id != institution.id:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Salón no encontrado")
         if salon.grade_id != data.grade_id:
             raise HTTPException(
@@ -196,9 +198,26 @@ def list_schedules(
     section_id: int | None = None,
     day_of_week: str | None = None,
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
+    institution: Institution = Depends(get_active_institution),
 ):
-    query = select(Schedule)
+    query = select(Schedule).where(Schedule.institution_id == institution.id)
+    if user.role_code == "DOCENTE":
+        teacher_id = db.scalar(select(Teacher.id).where(Teacher.user_id == user.id))
+        if teacher_id is None:
+            return []
+        query = query.join(
+            TeacherAssignment,
+            Schedule.assignment_id == TeacherAssignment.id,
+        ).where(TeacherAssignment.teacher_id == teacher_id)
+    elif user.role_code not in ("SUPERADMIN", "ADMIN_INSTITUCION"):
+        allowed_salon_ids = scoped_salon_ids(db, user)
+        if not allowed_salon_ids:
+            return []
+        query = query.join(
+            TeacherAssignment,
+            Schedule.assignment_id == TeacherAssignment.id,
+        ).where(TeacherAssignment.salon_id.in_(allowed_salon_ids))
     if program_id:
         query = query.where(Schedule.program_id == program_id)
     if grade_id:
@@ -218,8 +237,9 @@ def create_schedule(
     data: ScheduleCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    values = _schedule_values(db, data)
+    values = _schedule_values(db, data, institution)
     schedule = Schedule(**values)
     db.add(schedule)
     db.commit()
@@ -233,9 +253,10 @@ def update_schedule(
     data: ScheduleCreate,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    schedule = _get_schedule_or_404(db, schedule_id)
-    values = _schedule_values(db, data)
+    schedule = _get_schedule_or_404(db, schedule_id, institution.id)
+    values = _schedule_values(db, data, institution)
     for field, value in values.items():
         setattr(schedule, field, value)
     db.commit()
@@ -248,8 +269,9 @@ def delete_schedule(
     schedule_id: int,
     db: Session = Depends(get_db),
     _admin: User = Depends(admin_only),
+    institution: Institution = Depends(get_active_institution),
 ):
-    schedule = _get_schedule_or_404(db, schedule_id)
+    schedule = _get_schedule_or_404(db, schedule_id, institution.id)
     db.delete(schedule)
     db.commit()
     return Message(detail="Horario eliminado")

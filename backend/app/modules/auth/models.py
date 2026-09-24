@@ -91,7 +91,16 @@ class User(Base):
     def role(self) -> str:
         """Rol legacy derivado del rol RBAC (compatibilidad con el frontend)."""
         code = self.role_obj.code if self.role_obj else None
+        # Ambos administradores conservan el rol legacy "admin". La
+        # distinción exacta se expone por separado mediante `role_code`.
+        if code in ("SUPERADMIN", "ADMIN_INSTITUCION"):
+            return "admin"
         return CODIGO_A_ROLE_LEGACY.get(code or "", "estudiante")
+
+    @property
+    def role_code(self) -> str:
+        """Código RBAC sin pérdida de información para clientes modernos."""
+        return self.role_obj.code if self.role_obj else "ESTUDIANTE"
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<User {self.username} ({self.role})>"

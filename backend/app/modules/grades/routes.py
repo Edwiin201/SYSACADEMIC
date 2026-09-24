@@ -16,6 +16,14 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.access_scope import (
+    can_access_enrollment,
+    can_manage_enrollment_subject,
+    can_manage_salon_subject,
+    scoped_enrollment_ids,
+    scoped_salon_ids,
+    scoped_subject_ids,
+)
 from app.core.deps import get_current_user, require_roles
 from app.core.tenant import get_active_institution
 from app.modules.academics.models import Salon, Subject
@@ -174,26 +182,31 @@ def list_grades(
     subject_id: int | None = None,
     enrollment_id: int | None = None,
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
     institution: Institution = Depends(get_active_institution),
 ):
     """Lista notas (desde `notas`). Filtros académicos vía matrículas."""
-    enrollment_ids: list[int] | None = None
-    if period_id or program_id or grade_id:
-        eq = (
-            select(Enrollment.id)
-            .join(Student, Enrollment.student_id == Student.id)
-            .where(Student.institution_id == institution.id)
-        )
-        if period_id:
-            eq = eq.where(Enrollment.period_id == period_id)
-        if program_id:
-            eq = eq.where(Enrollment.program_id == program_id)
-        if grade_id:
-            eq = eq.where(Enrollment.grade_id == grade_id)
-        enrollment_ids = list(db.scalars(eq).all())
-        if not enrollment_ids:
-            return []
+    eq = (
+        select(Enrollment.id)
+        .join(Student, Enrollment.student_id == Student.id)
+        .where(Student.institution_id == institution.id)
+    )
+    if period_id:
+        eq = eq.where(Enrollment.period_id == period_id)
+    if program_id:
+        eq = eq.where(Enrollment.program_id == program_id)
+    if grade_id:
+        eq = eq.where(Enrollment.grade_id == grade_id)
+    enrollment_ids = list(db.scalars(eq).all())
+
+    allowed_enrollment_ids = scoped_enrollment_ids(db, user)
+    if allowed_enrollment_ids is not None:
+        allowed = set(allowed_enrollment_ids)
+        enrollment_ids = [item for item in enrollment_ids if item in allowed]
+    if enrollment_id is not None and enrollment_id not in enrollment_ids:
+        return []
+    if not enrollment_ids:
+        return []
 
     min_pass = _min_pass_value(db, institution.id)
     pares = _pares_con_notas(
@@ -202,6 +215,16 @@ def list_grades(
         enrollment_id=enrollment_id,
         enrollment_ids=enrollment_ids,
     )
+    allowed_subject_ids = scoped_subject_ids(db, user)
+    if allowed_subject_ids is not None:
+        allowed_subjects = set(allowed_subject_ids)
+        pares = [(enr, subj) for enr, subj in pares if subj in allowed_subjects]
+    if user.role_code == "DOCENTE":
+        pares = [
+            (enr, subj)
+            for enr, subj in pares
+            if can_manage_enrollment_subject(db, user, enr, subj)
+        ]
     return [_grade_dict(db, enr, subj, min_pass) for enr, subj in pares]
 
 
@@ -213,7 +236,7 @@ def list_grades(
 def bulk_create_grades(
     data: GradeBulkCreate,
     db: Session = Depends(get_db),
-    _teacher: User = Depends(teacher_roles),
+    teacher_user: User = Depends(teacher_roles),
     institution: Institution = Depends(get_active_institution),
 ):
     """Crea o actualiza (upsert) notas por estudiante escribiendo en `notas`."""
@@ -228,11 +251,29 @@ def bulk_create_grades(
                 status.HTTP_404_NOT_FOUND,
                 f"Matrícula {item.enrollment_id} no encontrada",
             )
+        if not can_access_enrollment(db, teacher_user, item.enrollment_id):
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "Solo puedes registrar notas de estudiantes asignados a tus clases",
+            )
         subject = db.get(Subject, item.subject_id)
         if subject is None or subject.institution_id != institution.id:
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND,
                 f"Materia {item.subject_id} no encontrada",
+            )
+        allowed_subject_ids = scoped_subject_ids(db, teacher_user)
+        if allowed_subject_ids is not None and item.subject_id not in allowed_subject_ids:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "Solo puedes registrar notas de tus cursos asignados",
+            )
+        if not can_manage_enrollment_subject(
+            db, teacher_user, item.enrollment_id, item.subject_id
+        ):
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "La materia y el estudiante no pertenecen a la misma clase asignada",
             )
         subperiod = obtener_subperiodo_default(db, enrollment.period_id)
         if subperiod and subperiod.is_closed:
@@ -301,7 +342,7 @@ def _evaluation_type_dict(t: EvaluationType) -> dict:
 @router.get("/evaluation-types", response_model=list[dict])
 def list_evaluation_types(
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    _teacher: User = Depends(teacher_roles),
     institution: Institution = Depends(get_active_institution),
 ):
     types = db.scalars(
@@ -412,7 +453,7 @@ def list_evaluations(
     subject_id: int | None = None,
     salon_id: int | None = None,
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    user: User = Depends(teacher_roles),
     institution: Institution = Depends(get_active_institution),
 ):
     query = select(Evaluation).where(
@@ -424,6 +465,11 @@ def list_evaluations(
         query = query.where(Evaluation.subject_id == subject_id)
     if salon_id:
         query = query.where(Evaluation.salon_id == salon_id)
+    allowed_subject_ids = scoped_subject_ids(db, user)
+    if allowed_subject_ids is not None:
+        if not allowed_subject_ids:
+            return []
+        query = query.where(Evaluation.subject_id.in_(allowed_subject_ids))
     evaluations = db.scalars(query.order_by(Evaluation.subject_id, Evaluation.id)).all()
     return [_evaluation_dict(db, e) for e in evaluations]
 
@@ -432,12 +478,18 @@ def list_evaluations(
 def create_evaluation(
     data: EvaluationCreate,
     db: Session = Depends(get_db),
-    _teacher: User = Depends(teacher_roles),
+    teacher: User = Depends(teacher_roles),
     institution: Institution = Depends(get_active_institution),
 ):
     subject = db.get(Subject, data.subject_id)
     if subject is None or subject.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Materia no encontrada")
+    allowed_subject_ids = scoped_subject_ids(db, teacher)
+    if allowed_subject_ids is not None and data.subject_id not in allowed_subject_ids:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Solo puedes crear evaluaciones de tus cursos asignados",
+        )
     etype = db.get(EvaluationType, data.evaluation_type_id)
     if etype is None or etype.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Tipo de evaluación no encontrado")
@@ -445,6 +497,17 @@ def create_evaluation(
         salon = db.get(Salon, data.salon_id)
         if salon is None or salon.institution_id != institution.id:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Salón no encontrado")
+        allowed_salon_ids = scoped_salon_ids(db, teacher)
+        if allowed_salon_ids is not None and data.salon_id not in allowed_salon_ids:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "Solo puedes crear evaluaciones para tus salones asignados",
+            )
+        if not can_manage_salon_subject(db, teacher, data.salon_id, data.subject_id):
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "La materia no está asignada a ese salón para este docente",
+            )
 
     period_id = data.period_id
     if period_id is None:
@@ -496,6 +559,15 @@ def register_evaluation_notas(
     evaluation = db.get(Evaluation, evaluation_id)
     if evaluation is None or evaluation.institution_id != institution.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Evaluación no encontrada")
+    allowed_subject_ids = scoped_subject_ids(db, teacher)
+    if (
+        allowed_subject_ids is not None
+        and evaluation.subject_id not in allowed_subject_ids
+    ):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Solo puedes registrar notas de tus cursos asignados",
+        )
     if evaluation.subperiod_id:
         subperiod = db.get(Subperiod, evaluation.subperiod_id)
         if subperiod and subperiod.is_closed:
@@ -514,6 +586,18 @@ def register_evaluation_notas(
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND,
                 f"Matrícula {item.enrollment_id} no encontrada",
+            )
+        if not can_access_enrollment(db, teacher, item.enrollment_id):
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "Solo puedes registrar notas de estudiantes asignados a tus clases",
+            )
+        if not can_manage_enrollment_subject(
+            db, teacher, item.enrollment_id, evaluation.subject_id
+        ):
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "La evaluación no corresponde a una clase asignada al docente",
             )
         if (
             evaluation.salon_id is not None
@@ -552,7 +636,7 @@ def register_evaluation_notas(
 def list_subperiods(
     period_id: int | None = None,
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    _teacher: User = Depends(teacher_roles),
     institution: Institution = Depends(get_active_institution),
 ):
     query = select(Subperiod).where(

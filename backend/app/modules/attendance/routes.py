@@ -18,7 +18,10 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.access_scope import scoped_enrollment_ids
 from app.core.deps import get_current_user, require_roles
+from app.core.tenant import get_active_institution
+from app.modules.academics.models import Salon
 from app.modules.attendance.models import ClassSession, StudentAttendance
 from app.modules.attendance.schemas import (
     AttendanceBulkCreate,
@@ -26,6 +29,7 @@ from app.modules.attendance.schemas import (
 )
 from app.modules.attendance.services import get_or_create_session, teacher_covers_group
 from app.modules.auth.models import User
+from app.modules.institutions.models import Institution
 from app.modules.people.models import Teacher
 from app.modules.schedules.models import TeacherAssignment
 from app.modules.students.models import Enrollment
@@ -53,7 +57,7 @@ def list_attendance(
     grade_id: int | None = None,
     enrollment_id: int | None = None,
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
     institution: Institution = Depends(get_active_institution),
 ):
     """Consulta de asistencias. Por fecha y/o filtros académicos (scope institución)."""
@@ -65,6 +69,13 @@ def list_attendance(
         Salon,
         ClassSession.salon_id == Salon.id,
     ).where(Salon.institution_id == institution.id)
+    allowed_enrollment_ids = scoped_enrollment_ids(db, user)
+    if allowed_enrollment_ids is not None:
+        if not allowed_enrollment_ids:
+            return []
+        if enrollment_id is not None and enrollment_id not in allowed_enrollment_ids:
+            return []
+        query = query.where(StudentAttendance.enrollment_id.in_(allowed_enrollment_ids))
     if date_filter:
         query = query.where(ClassSession.session_date == date_filter)
     if enrollment_id:
@@ -99,6 +110,7 @@ def bulk_create_attendance(
     data: AttendanceBulkCreate,
     db: Session = Depends(get_db),
     user: User = Depends(teacher_roles),
+    institution: Institution = Depends(get_active_institution),
 ):
     """Registra (upsert) la asistencia de un grupo en una sesión/fecha."""
     enrollments: dict[int, Enrollment] = {}
@@ -106,7 +118,10 @@ def bulk_create_attendance(
         if item.enrollment_id in enrollments:
             continue
         enrollment = db.get(Enrollment, item.enrollment_id)
-        if enrollment is None:
+        if (
+            enrollment is None
+            or enrollment.student.institution_id != institution.id
+        ):
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND,
                 f"Matrícula {item.enrollment_id} no encontrada",
@@ -126,7 +141,7 @@ def bulk_create_attendance(
     assignment = None
     if data.assignment_id is not None:
         assignment = db.get(TeacherAssignment, data.assignment_id)
-        if assignment is None:
+        if assignment is None or assignment.institution_id != institution.id:
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND, "Asignación no encontrada"
             )
@@ -205,9 +220,15 @@ def delete_attendance(
     attendance_id: int,
     db: Session = Depends(get_db),
     user: User = Depends(teacher_roles),
+    institution: Institution = Depends(get_active_institution),
 ):
     record = db.get(StudentAttendance, attendance_id)
-    if record is None:
+    enrollment = db.get(Enrollment, record.enrollment_id) if record else None
+    if (
+        record is None
+        or enrollment is None
+        or enrollment.student.institution_id != institution.id
+    ):
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, "Registro de asistencia no encontrado"
         )
@@ -227,7 +248,6 @@ def delete_attendance(
                     "Solo puedes eliminar asistencias de tus asignaciones",
                 )
         elif session:
-            enrollment = db.get(Enrollment, record.enrollment_id)
             if enrollment and not teacher_covers_group(
                 db, teacher.id, enrollment, session.salon_id
             ):

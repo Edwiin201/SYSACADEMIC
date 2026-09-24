@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.deps import get_current_user, require_roles
+from app.core.deps import get_current_user, require_permission, require_roles
 from app.core.tenant import get_active_institution
 from app.modules.auth.models import User
 from app.modules.institutions.models import (
@@ -34,6 +34,7 @@ from app.modules.institutions.schemas import (
 router = APIRouter(tags=["Instituciones y configuración"])
 
 admin_only = require_roles("admin")
+institution_editor = require_permission("instituciones:editar")
 
 
 def _es_superadmin(user: User) -> bool:
@@ -140,9 +141,12 @@ def update_institution(
     institution_id: int,
     data: InstitutionUpdate,
     db: Session = Depends(get_db),
-    _superadmin: User = Depends(_superadmin_only),
+    _editor: User = Depends(institution_editor),
+    active_institution: Institution = Depends(get_active_institution),
 ):
     institution = _get_institution_or_404(db, institution_id)
+    if institution.id != active_institution.id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "No puedes editar otra institución")
     for field, value in data.model_dump().items():
         setattr(institution, field, value)
     db.commit()

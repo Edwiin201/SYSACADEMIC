@@ -18,7 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.deps import get_current_user, require_roles
+from app.core.deps import require_permission, require_roles
 from app.core.tenant import get_active_institution
 from app.modules.audit.services import registrar_auditoria
 from app.modules.auth.models import User
@@ -50,6 +50,7 @@ from app.modules.students.models import Enrollment, Student
 router = APIRouter(prefix="/payments", tags=["Pagos y cobros"])
 
 admin_only = require_roles("admin")
+finance_access = require_permission("finanzas:gestionar")
 
 
 def _concept_or_404(db: Session, concept_id: int) -> PaymentConcept:
@@ -158,7 +159,7 @@ def _calcular_descuento_cuenta(
 @router.get("/concepts", response_model=list[PaymentConceptRead])
 def list_concepts(
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    _finance: User = Depends(finance_access),
     institution: Institution = Depends(get_active_institution),
 ):
     return db.scalars(
@@ -242,7 +243,7 @@ def list_payments(
     grade_id: int | None = None,
     status_filter: str | None = None,
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    _finance: User = Depends(finance_access),
     institution: Institution = Depends(get_active_institution),
 ):
     query = select(Receivable).where(
@@ -559,7 +560,7 @@ def list_payment_records(
     period_id: int | None = None,
     program_id: int | None = None,
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    _finance: User = Depends(finance_access),
     institution: Institution = Depends(get_active_institution),
 ):
     """Historial de pagos registrados con sus abonos por concepto."""
@@ -611,7 +612,7 @@ def list_payment_records(
 @router.get("/scholarships", response_model=list[ScholarshipRead])
 def list_scholarships(
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    _finance: User = Depends(finance_access),
     institution: Institution = Depends(get_active_institution),
 ):
     return db.scalars(
@@ -700,7 +701,7 @@ def list_benefits(
     student_id: int | None = None,
     period_id: int | None = None,
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    _finance: User = Depends(finance_access),
     institution: Institution = Depends(get_active_institution),
 ):
     """Beneficios asignados con nombres de beca y estudiante."""

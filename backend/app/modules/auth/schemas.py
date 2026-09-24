@@ -3,7 +3,15 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
-ROLES_PERMITIDOS = ("admin", "docente", "estudiante", "representante")
+ROLES_PERMITIDOS = (
+    "super_admin",
+    "admin_institucional",
+    "admin",  # compatibilidad con clientes anteriores
+    "docente",
+    "estudiante",
+    "apoderado",
+    "representante",  # compatibilidad con clientes anteriores
+)
 
 
 class LoginRequest(BaseModel):
@@ -40,6 +48,7 @@ class UserRead(BaseModel):
     email: EmailStr
     full_name: str
     role: str
+    role_code: str
     is_active: bool
     created_at: datetime
     # Permisos RBAC del rol del usuario (se llena en /me)

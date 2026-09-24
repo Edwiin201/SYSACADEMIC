@@ -7,6 +7,7 @@ from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.access_scope import can_access_student, scoped_student_ids
 from app.core.deps import get_current_user, require_roles
 from app.core.security import hash_password
 from app.core.tenant import get_active_institution
@@ -94,10 +95,15 @@ def _crear_cuenta(
 def list_students(
     search: str | None = None,
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
     institution: Institution = Depends(get_active_institution),
 ):
     query = select(Student).where(Student.institution_id == institution.id)
+    allowed_ids = scoped_student_ids(db, user)
+    if allowed_ids is not None:
+        if not allowed_ids:
+            return []
+        query = query.where(Student.id.in_(allowed_ids))
     if search:
         pattern = f"%{search}%"
         query = query.where(
@@ -175,7 +181,7 @@ def list_enrollments(
     grade_id: int | None = None,
     student_id: int | None = None,
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
     institution: Institution = Depends(get_active_institution),
 ):
     query = (
@@ -183,6 +189,11 @@ def list_enrollments(
         .join(Student, Enrollment.student_id == Student.id)
         .where(Student.institution_id == institution.id)
     )
+    allowed_student_ids = scoped_student_ids(db, user)
+    if allowed_student_ids is not None:
+        if not allowed_student_ids:
+            return []
+        query = query.where(Enrollment.student_id.in_(allowed_student_ids))
     if period_id:
         query = query.where(Enrollment.period_id == period_id)
     if program_id:
@@ -482,7 +493,7 @@ def create_enrollment(
 def list_waitlist(
     salon_id: int | None = None,
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
     institution: Institution = Depends(get_active_institution),
 ):
     query = (
@@ -492,6 +503,11 @@ def list_waitlist(
     )
     if salon_id:
         query = query.where(SalonWaitlist.salon_id == salon_id)
+    allowed_student_ids = scoped_student_ids(db, user)
+    if allowed_student_ids is not None:
+        if not allowed_student_ids:
+            return []
+        query = query.where(SalonWaitlist.student_id.in_(allowed_student_ids))
     rows = []
     for w in db.scalars(query.order_by(SalonWaitlist.position)).all():
         student = db.get(Student, w.student_id)
@@ -580,7 +596,7 @@ def delete_enrollment(
 def get_student(
     student_id: int,
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
     institution: Institution = Depends(get_active_institution),
 ):
     student = _get_student_or_404(db, student_id)
@@ -588,6 +604,8 @@ def get_student(
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, "Estudiante no encontrado"
         )
+    if not can_access_student(db, user, student.id):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "No puedes consultar este estudiante")
     return student
 
 
