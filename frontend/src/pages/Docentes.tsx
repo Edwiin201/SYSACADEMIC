@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
 import PageHeader from '../components/PageHeader'
+import { hasAnyPermission } from '../lib/access'
 
 interface Docente {
   id: number
@@ -22,7 +23,7 @@ const TIPO_DOC = ['dni', 'carnet', 'pasaporte', 'otros']
 
 export default function Docentes() {
   const { user } = useAuth()
-  const canEdit = user?.role === 'admin'
+  const canEdit = hasAnyPermission(user, ['docentes:gestionar'])
   const [items, setItems] = useState<Docente[]>([])
   const [form, setForm] = useState({
     first_name: '',

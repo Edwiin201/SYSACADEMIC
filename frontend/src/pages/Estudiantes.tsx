@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
 import PageHeader from '../components/PageHeader'
+import { hasAnyPermission } from '../lib/access'
 
 interface Student {
   id: number
@@ -109,7 +110,7 @@ interface Graduation {
 
 export default function Estudiantes() {
   const { user } = useAuth()
-  const isAdmin = user?.role === 'admin'
+  const isAdmin = hasAnyPermission(user, ['estudiantes:gestionar', 'matriculas:gestionar', 'apoderados:gestionar'])
   const [tab, setTab] = useState<Tab>('estudiantes')
 
   return (

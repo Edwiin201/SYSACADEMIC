@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
 import PageHeader from '../components/PageHeader'
+import { hasAnyPermission } from '../lib/access'
 
 interface Institution {
   id: number
@@ -119,7 +120,7 @@ function useInstitution() {
 export default function Academico() {
   const institution = useInstitution()
   const { user } = useAuth()
-  const isAdmin = user?.role === 'admin'
+  const isAdmin = hasAnyPermission(user, ['periodos:gestionar', 'cursos:gestionar', 'salones:gestionar'])
   const [tab, setTab] = useState<Tab>('programas')
 
   const esUniversidad = institution?.type === 'universidad'

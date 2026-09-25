@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
-import { getRoleCode } from '../lib/access'
+import { getRoleCode, hasAnyPermission } from '../lib/access'
 import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
 
@@ -43,7 +43,7 @@ export default function Asistencia() {
 
 function AttendanceManagement() {
   const { user } = useAuth()
-  const canEdit = user?.role === 'admin' || user?.role === 'docente'
+  const canEdit = hasAnyPermission(user, ['asistencia:registrar'])
 
   const [periods, setPeriods] = useState<Period[]>([])
   const [programs, setPrograms] = useState<Program[]>([])

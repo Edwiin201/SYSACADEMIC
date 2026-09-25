@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
 import PageHeader from '../components/PageHeader'
+import { hasAdminRole } from '../lib/access'
 
 interface Program { id: number; name: string }
 interface Grade { id: number; program_id: number; name: string }
@@ -43,7 +44,7 @@ const DAYS = [
 
 export default function Horarios() {
   const { user } = useAuth()
-  const isAdmin = user?.role === 'admin'
+  const isAdmin = hasAdminRole(user)
 
   const [programs, setPrograms] = useState<Program[]>([])
   const [grades, setGrades] = useState<Grade[]>([])

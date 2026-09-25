@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
-import { getRoleCode } from '../lib/access'
+import { getRoleCode, hasAnyPermission, hasAdminRole } from '../lib/access'
 import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
 
@@ -72,8 +72,8 @@ export default function Notas() {
 
 function GradeManagement() {
   const { user } = useAuth()
-  const isAdmin = user?.role === 'admin'
-  const canEdit = isAdmin || user?.role === 'docente'
+  const isAdmin = hasAdminRole(user)
+  const canEdit = hasAnyPermission(user, ['notas:registrar'])
 
   const [tab, setTab] = useState<Tab>('notas')
 

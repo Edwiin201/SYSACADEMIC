@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
 import PageHeader from '../components/PageHeader'
+import { hasAnyPermission } from '../lib/access'
 
 interface Concept {
   id: number
@@ -68,7 +69,7 @@ const TIPOS_BECA_LABEL: Record<string, string> = {
 
 export default function Pagos() {
   const { user } = useAuth()
-  const isAdmin = user?.role === 'admin'
+  const isAdmin = hasAnyPermission(user, ['finanzas:gestionar'])
   const [tab, setTab] = useState<Tab>('cobros')
 
   return (

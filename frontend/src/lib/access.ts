@@ -26,3 +26,14 @@ export function hasAnyPermission(user: User | null, permissions?: string[]) {
   if (role === 'SUPERADMIN') return true
   return permissions.some((permission) => user.permisos?.includes(permission))
 }
+
+/**
+ * True si el usuario tiene facultades administrativas (aunque sea de solo una
+ * institución). Reemplaza los chequeos legacy `user?.role === 'admin'`: los
+ * roles SUPERADMIN y ADMIN_INSTITUCION conservaban ese string solo por
+ * compatibilidad con el frontend.
+ */
+export function hasAdminRole(user: User | null): boolean {
+  const role = getRoleCode(user)
+  return role === 'SUPERADMIN' || role === 'ADMIN_INSTITUCION'
+}
