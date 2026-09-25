@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
 import PageHeader from '../components/PageHeader'
-import { hasAnyPermission } from '../lib/access'
+import { getRoleCode, hasAnyPermission } from '../lib/access'
 
 interface Institution {
   id: number
@@ -13,6 +13,7 @@ interface Institution {
   address: string | null
   phone: string | null
   email: string | null
+  is_active: boolean
 }
 
 interface AcademicPeriod {
@@ -33,7 +34,7 @@ interface GradingScale {
   min_pass_value: number
 }
 
-type Tab = 'institucion' | 'periodos' | 'escalas' | 'config' | 'auditoria'
+type Tab = 'institucion' | 'instituciones' | 'periodos' | 'escalas' | 'config' | 'auditoria'
 
 const PERIOD_TYPES = [
   { value: 'semestre', label: 'Semestre' },
@@ -53,6 +54,7 @@ const TIPO_LABEL: Record<string, string> = {
 export default function Institucion() {
   const { user } = useAuth()
   const isAdmin = hasAnyPermission(user, ['instituciones:editar', 'instituciones:supervisar', 'periodos:gestionar'])
+  const isSuper = getRoleCode(user) === 'SUPERADMIN'
   const [tab, setTab] = useState<Tab>('institucion')
 
   return (
@@ -68,6 +70,11 @@ export default function Institucion() {
         <button className={tab === 'institucion' ? 'active' : ''} onClick={() => setTab('institucion')}>
           Institución
         </button>
+        {isSuper && (
+          <button className={tab === 'instituciones' ? 'active' : ''} onClick={() => setTab('instituciones')}>
+            Instituciones
+          </button>
+        )}
         <button className={tab === 'periodos' ? 'active' : ''} onClick={() => setTab('periodos')}>
           Períodos
         </button>
@@ -83,6 +90,7 @@ export default function Institucion() {
       </div>
 
       {tab === 'institucion' && <InstitucionTab isAdmin={isAdmin} />}
+      {tab === 'instituciones' && isSuper && <InstitucionesTab />}
       {tab === 'periodos' && <PeriodosTab isAdmin={isAdmin} />}
       {tab === 'escalas' && <EscalasTab isAdmin={isAdmin} />}
       {tab === 'config' && <ConfigTab isAdmin={isAdmin} />}
@@ -754,6 +762,187 @@ function AuditoriaTab({ isAdmin }: { isAdmin: boolean }) {
           </tbody>
         </table>
       )}
+    </div>
+  )
+}
+
+/* ── Consola global del superadmin: instituciones ───────────────── */
+function InstitucionesTab() {
+  const { institution: activa } = useAuth()
+  const [institutions, setInstitutions] = useState<Institution[]>([])
+  const [form, setForm] = useState({
+    name: '',
+    type: 'universidad',
+    acronym: '',
+    ruc: '',
+    address: '',
+    phone: '',
+    email: '',
+  })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+
+  useEffect(() => {
+    api
+      .get<Institution[]>('/institutions')
+      .then((res) => setInstitutions(res.data))
+      .catch(() => setError('No se pudo cargar la lista de instituciones'))
+  }, [])
+
+  function update(field: keyof typeof form, value: string) {
+    setForm((f) => ({ ...f, [field]: value }))
+  }
+
+  async function crearInstitucion(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setError('')
+    setMessage('')
+    try {
+      const res = await api.post<Institution>('/institutions', form)
+      setInstitutions((list) => [...list, res.data])
+      setForm({
+        name: '',
+        type: 'universidad',
+        acronym: '',
+        ruc: '',
+        address: '',
+        phone: '',
+        email: '',
+      })
+      setMessage(
+        `Institución creada: ${res.data.name}. Usa "Entrar" para operar en ella y crear su administrador.`,
+      )
+    } catch (err: unknown) {
+      if (typeof err === 'object' && err !== null && 'response' in err) {
+        const e = err as { response?: { data?: { detail?: string } } }
+        setError(e.response?.data?.detail ?? 'Error al crear la institución')
+      } else {
+        setError('Error al crear la institución')
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function entrar(id: number) {
+    localStorage.setItem('active_institution_id', String(id))
+    window.location.reload()
+  }
+
+  return (
+    <div className="card panel">
+      <div className="row space-between">
+        <h2>Instituciones del sistema</h2>
+        <span className="badge">{institutions.length} registradas</span>
+      </div>
+      <p className="muted">
+        Vista global del superadministrador. Entra en una institución para
+        operar sus módulos; cada institución tiene su propio administrador
+        (módulo Usuarios, desde la institución correspondiente).
+      </p>
+
+      {institutions.length === 0 ? (
+        <p className="muted">Aún no hay instituciones registradas.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Institución</th>
+              <th>Tipo</th>
+              <th>Acrónimo</th>
+              <th>RUC</th>
+              <th>Estado</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {institutions.map((inst) => (
+              <tr key={inst.id}>
+                <td><strong>{inst.name}</strong></td>
+                <td>{TIPO_LABEL[inst.type] ?? inst.type}</td>
+                <td>{inst.acronym || '—'}</td>
+                <td>{inst.ruc || '—'}</td>
+                <td>
+                  {activa?.id === inst.id ? (
+                    <span className="badge variant-ok">En uso</span>
+                  ) : inst.is_active ? (
+                    <span className="badge">Habilitada</span>
+                  ) : (
+                    <span className="badge">Registrada</span>
+                  )}
+                </td>
+                <td>
+                  {activa?.id === inst.id ? (
+                    <span className="muted">Institución activa</span>
+                  ) : (
+                    <button className="btn" onClick={() => entrar(inst.id)}>
+                      Entrar
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <h3>Crear nueva institución</h3>
+      <form onSubmit={crearInstitucion} className="form-grid">
+        <label>
+          Nombre *
+          <input
+            value={form.name}
+            onChange={(e) => update('name', e.target.value)}
+            required
+          />
+        </label>
+        <label>
+          Tipo *
+          <select value={form.type} onChange={(e) => update('type', e.target.value)}>
+            <option value="universidad">Universidad</option>
+            <option value="colegio">Colegio</option>
+          </select>
+        </label>
+        <label>
+          Acrónimo
+          <input
+            value={form.acronym}
+            onChange={(e) => update('acronym', e.target.value)}
+            placeholder="Ej.: UPN"
+          />
+        </label>
+        <label>
+          RUC
+          <input
+            value={form.ruc}
+            onChange={(e) => update('ruc', e.target.value)}
+            placeholder="Ej.: 20123456789"
+          />
+        </label>
+        <label className="full">
+          Dirección
+          <input value={form.address} onChange={(e) => update('address', e.target.value)} />
+        </label>
+        <label className="full">
+          Teléfono
+          <input value={form.phone} onChange={(e) => update('phone', e.target.value)} />
+        </label>
+        <label className="full">
+          Correo
+          <input
+            type="email"
+            value={form.email}
+            onChange={(e) => update('email', e.target.value)}
+          />
+        </label>
+        {error && <p className="error full">{error}</p>}
+        {message && <p className="ok full">{message}</p>}
+        <button className="btn btn-primary full" disabled={busy}>
+          {busy ? 'Creando…' : 'Crear institución'}
+        </button>
+      </form>
     </div>
   )
 }

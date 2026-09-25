@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import get_current_user, listar_permisos, require_roles
+from app.core.tenant import get_active_institution
 from app.core.security import create_access_token, hash_password, verify_password
 from app.modules.auth.models import Role, User
 from app.modules.auth.schemas import (
@@ -45,6 +46,7 @@ def create_user(
     data: UserCreate,
     db: Session = Depends(get_db),
     creator: User = Depends(require_roles("admin")),
+    institution: Institution = Depends(get_active_institution),
 ):
     """Crea un usuario nuevo. Solo accesible para administradores."""
     exists = db.scalar(
@@ -63,11 +65,6 @@ def create_user(
             "Solo un superadministrador puede crear otro superadministrador",
         )
     rol = db.scalar(select(Role).where(Role.code == target_role_code))
-    institucion = (
-        db.get(Institution, creator.institution_id)
-        if creator.institution_id is not None
-        else db.scalar(select(Institution).limit(1))
-    )
     user = User(
         username=data.username,
         email=data.email,
@@ -77,7 +74,7 @@ def create_user(
         institution_id=(
             None
             if target_role_code == "SUPERADMIN"
-            else (institucion.id if institucion else None)
+            else institution.id
         ),
     )
     db.add(user)

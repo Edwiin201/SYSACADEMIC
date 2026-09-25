@@ -43,6 +43,27 @@ _Generado el 2026-09-25 desde la base de datos local `sysacademic_db`. Documento
 | Mi Institución Educativa | Escala 0-20 | 20.0 | 10.5 |
 | Colegio Los Andes | Escala 0-20 | 20.0 | 10.5 |
 
+### Operación multitenant (superadministrador)
+
+El usuario `admin` (SUPERADMIN) es **global**: no pertenece a ninguna
+institución y puede operar todas. El sistema mantiene **una institución activa
+por sesión/petición** y la UI del superadmin incluye un **selector en la barra
+superior** para cambiarla en caliente (tema, datos y períodos cambian al
+instante). Rutas del flujo:
+
+1. `admin / admin123` → el selector superior lista todas las instituciones.
+2. Módulo **Institución → pestaña Instituciones** (solo superadmin): consola
+   global con la lista completa, botón **Entrar** para activar una institución
+   y formulario **Crear nueva institución** (colegio o universidad).
+3. Para crear los usuarios de una institución nueva: entra en ella con
+   **Entrar** y usa el módulo **Usuarios**; los usuarios creados quedan
+   vinculados a la institución activa en ese momento (verificado:
+   `institution_id` = institución activa del request `X-Institution-Id`).
+
+Nota de seguridad: los usuarios institucionales (`admin.uni`, `admin.colegio`,
+docentes, etc.) **no** pueden cambiar de institución; siempre operan en la
+suya y el backend rechaza cualquier intento de apuntar a otra (HTTP 403).
+
 ### Períodos académicos
 
 | ID | Institución | Período | Tipo | Inicio | Fin | Activo |

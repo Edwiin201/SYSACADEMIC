@@ -305,6 +305,11 @@ th, td { padding: 12px 14px; border-bottom: 1px solid #ece7f0; text-align: left;
 .topbar-chip { gap: 7px; }
 .topbar-actions .inst-chip { padding-block: 6px; }
 
+/* Selector de institución activa del superadmin */
+.inst-switcher { width: auto; max-width: 230px; padding: 6px 30px 6px 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--text); font-family: var(--font); font-size: .76rem; font-weight: 650; cursor: pointer; outline: none; }
+.inst-switcher:hover, .inst-switcher:focus-visible { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 14%, transparent); }
+.theme-colegio .inst-switcher:focus-visible { border-color: var(--primary); }
+
 /* Chips dentro del hero (fondo oscuro): variante clara */
 .welcome-role { flex-wrap: wrap; row-gap: 8px; }
 .welcome-role .inst-chip { max-width: 230px; overflow: hidden; }

@@ -49,6 +49,7 @@ export default function Usuarios() {
 }
 
 function UsuariosAdmin({ roleCode }: { roleCode: RoleCode }) {
+  const { institution } = useAuth()
   const [users, setUsers] = useState<User[]>([])
   const [form, setForm] = useState({
     username: '',
@@ -150,6 +151,12 @@ function UsuariosAdmin({ roleCode }: { roleCode: RoleCode }) {
         </label>
         {error && <p className="error full">{error}</p>}
         {message && <p className="ok full">{message}</p>}
+        <p className="hint full">
+          Los usuarios quedarán vinculados a:{' '}
+          <strong>{institution?.name ?? 'la primera institución'}</strong>. Si
+          eres superadministrador, cambia la institución activa con el selector
+          superior antes de crear sus usuarios.
+        </p>
         <button className="btn btn-primary full" disabled={busy}>
           {busy ? 'Creando…' : 'Crear usuario'}
         </button>

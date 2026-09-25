@@ -63,12 +63,21 @@ def get_active_institution(
             return institution
         return _primera_institucion(db)
 
-    # Usuario institucional: solo su institución.
+    # Usuario institucional: solo su institución. El header se tolera únicamente
+    # si apunta a su propia institución (lo envía el switcher del superadmin).
     if header:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN,
-            "Tu usuario solo puede operar en su institución",
-        )
+        try:
+            header_id = int(header)
+        except (TypeError, ValueError):
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "El header X-Institution-Id debe ser un número",
+            ) from None
+        if user.institution_id is not None and header_id != user.institution_id:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "Tu usuario solo puede operar en su institución",
+            )
     if user.institution_id is None:
         return _primera_institucion(db)
     institution = db.get(Institution, user.institution_id)

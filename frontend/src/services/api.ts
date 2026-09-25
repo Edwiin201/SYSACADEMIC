@@ -12,6 +12,13 @@ api.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
+  // Institución activa del multitenant (superadmin): se reporta en cada
+  // request con X-Institution-Id. Los usuarios institucionales nunca guardan
+  // esa clave.
+  const institutionId = localStorage.getItem('active_institution_id')
+  if (institutionId) {
+    config.headers['X-Institution-Id'] = institutionId
+  }
   return config
 })
 

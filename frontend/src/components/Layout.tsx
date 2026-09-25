@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { getRoleCode, ROLE_META } from '../lib/access'
-import { getInstitutionType, INSTITUCION_META } from '../lib/institution'
+import { getInstitutionType, INSTITUCION_META, type InstitutionInfo } from '../lib/institution'
 import { visibleModules } from '../lib/modules'
 import Icon from './Icon'
+import api from '../services/api'
 
 export default function Layout() {
   const { user, logout, institution } = useAuth()
@@ -12,6 +13,18 @@ export default function Layout() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const visible = visibleModules(user)
   const roleCode = getRoleCode(user)
+  const isSuper = roleCode === 'SUPERADMIN'
+  const [institutions, setInstitutions] = useState<InstitutionInfo[]>([])
+  useEffect(() => {
+    if (!isSuper) {
+      setInstitutions([])
+      return
+    }
+    api
+      .get<InstitutionInfo[]>('/institutions')
+      .then((res) => setInstitutions(res.data))
+      .catch(() => setInstitutions([]))
+  }, [isSuper])
   const tipo = getInstitutionType(institution)
   const tipoMeta = tipo ? INSTITUCION_META[tipo] : null
   const current = visible.find((module) => module.to === location.pathname)?.label ?? 'SYSACADEMIC'
@@ -47,6 +60,27 @@ export default function Layout() {
             <div><span className="eyebrow">Panel de control</span><strong>{current}</strong></div>
           </div>
           <div className="topbar-actions">
+            {isSuper && (
+              <select
+                className="inst-switcher"
+                aria-label="Institución activa"
+                value={institution?.id ?? ''}
+                onChange={(e) => {
+                  const nextId = e.target.value
+                  if (nextId) {
+                    localStorage.setItem('active_institution_id', nextId)
+                    window.location.reload()
+                  }
+                }}
+              >
+                {institutions.map((inst) => (
+                  <option key={inst.id} value={inst.id}>
+                    {inst.name}
+                    {inst.acronym ? ` · ${inst.acronym}` : ''}
+                  </option>
+                ))}
+              </select>
+            )}
             {tipoMeta && institution && <span className={`inst-chip topbar-chip tipo-${tipo}`} title={institution.name}><Icon name="building" size={15}/>{tipoMeta.label}<em>{institution.acronym || institution.name}</em></span>}
             <span className="api-status"><i /> Sesión activa</span>
           </div>

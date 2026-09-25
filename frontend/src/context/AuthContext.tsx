@@ -43,14 +43,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false)
       return
     }
-    Promise.all([
-      api.get<User>('/auth/me'),
-      api.get<InstitutionInfo>('/institutions/current').catch(() => null),
-    ])
-      .then(([me, current]) => {
+    api
+      .get<User>('/auth/me')
+      .then((me) => {
         setUser(me.data)
-        setInstitution(current?.data ?? null)
+        // El switcher de institución solo aplica al superadmin.
+        if (me.data.role_code !== 'SUPERADMIN') {
+          localStorage.removeItem('active_institution_id')
+        }
+        return api.get<InstitutionInfo>('/institutions/current')
       })
+      .then((current) => setInstitution(current?.data ?? null))
       .catch(() => {
         localStorage.removeItem('token')
         setToken(null)
@@ -75,11 +78,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })
     localStorage.setItem('token', res.data.access_token)
     setToken(res.data.access_token)
-    const [me, current] = await Promise.all([
-      api.get<User>('/auth/me'),
-      api.get<InstitutionInfo>('/institutions/current').catch(() => null),
-    ])
+    const me = await api.get<User>('/auth/me')
     setUser(me.data)
+    if (me.data.role_code !== 'SUPERADMIN') {
+      localStorage.removeItem('active_institution_id')
+    }
+    const current = await api.get<InstitutionInfo>('/institutions/current').catch(() => null)
     setInstitution(current?.data ?? null)
   }
 
