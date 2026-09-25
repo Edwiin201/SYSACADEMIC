@@ -354,38 +354,6 @@ def list_guardians_of_student(
     return result
 
 
-@router.get("/my-wards", response_model=list[dict])
-def list_my_wards(
-    db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
-    """Representados (estudiantes vinculados) del apoderado autenticado.
-
-    Devuelve los hijos/representados con su parentesco para las vistas
-    personales (Dashboard, Notas y Asistencia en modo apoderado).
-    """
-    if user.role != "representante":
-        return []
-    guardian = db.scalar(select(Guardian).where(Guardian.user_id == user.id))
-    if guardian is None:
-        return []
-    rows = db.execute(
-        select(Student, StudentGuardian.relationship)
-        .join(StudentGuardian, StudentGuardian.student_id == Student.id)
-        .where(StudentGuardian.guardian_id == guardian.id)
-        .order_by(Student.first_name, Student.last_name)
-    ).all()
-    return [
-        {
-            "id": student.id,
-            "first_name": student.first_name,
-            "last_name": student.last_name,
-            "relationship": relationship,
-        }
-        for student, relationship in rows
-    ]
-
-
 @router.post("/students/{student_id}/guardians", status_code=status.HTTP_201_CREATED)
 def link_guardian(
     student_id: int,
