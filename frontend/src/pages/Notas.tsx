@@ -1,6 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
+import { getRoleCode } from '../lib/access'
+import Icon from '../components/Icon'
+import PageHeader from '../components/PageHeader'
 
 interface Period { id: number; name: string; is_active: boolean }
 interface Program { id: number; name: string }
@@ -59,6 +62,15 @@ interface SubperiodRow {
 type Tab = 'notas' | 'evaluaciones'
 
 export default function Notas() {
+  const { user } = useAuth()
+  const roleCode = getRoleCode(user)
+  if (roleCode === 'ESTUDIANTE' || roleCode === 'APODERADO') {
+    return <PersonalGrades isGuardian={roleCode === 'APODERADO'} />
+  }
+  return <GradeManagement />
+}
+
+function GradeManagement() {
   const { user } = useAuth()
   const isAdmin = user?.role === 'admin'
   const canEdit = isAdmin || user?.role === 'docente'
@@ -309,26 +321,26 @@ export default function Notas() {
   }
 
   return (
-    <div>
-      <h1>📝 Notas y Calificaciones</h1>
-      <p className="muted">
-        Selecciona el curso y materia para registrar las notas de los
-        estudiantes. El promedio se calcula ponderando cada evaluación
-        según su peso (final fija el promedio si está registrada).
-      </p>
+    <div className="module-page">
+      <PageHeader
+        icon="grades"
+        eyebrow="Gestión de evaluaciones"
+        title="Notas y calificaciones"
+        description="Registra evaluaciones por curso y consulta promedios calculados según su ponderación."
+      />
 
       <div className="tabs">
         <button
           className={tab === 'notas' ? 'tab tab-active' : 'tab'}
           onClick={() => setTab('notas')}
         >
-          📊 Notas
+          Notas
         </button>
         <button
           className={tab === 'evaluaciones' ? 'tab tab-active' : 'tab'}
           onClick={() => setTab('evaluaciones')}
         >
-          ⚖️ Evaluaciones y pesos
+          Evaluaciones y pesos
         </button>
       </div>
 
@@ -624,4 +636,49 @@ export default function Notas() {
       )}
     </div>
   )
+}
+
+function PersonalGrades({ isGuardian }: { isGuardian: boolean }) {
+  const [students, setStudents] = useState<Student[]>([])
+  const [enrollments, setEnrollments] = useState<Enrollment[]>([])
+  const [subjects, setSubjects] = useState<Subject[]>([])
+  const [rows, setRows] = useState<GradeRow[]>([])
+  const [selectedStudent, setSelectedStudent] = useState('')
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    Promise.all([
+      api.get<Student[]>('/students'),
+      api.get<Enrollment[]>('/students/enrollments/list'),
+      api.get<Subject[]>('/academic/subjects'),
+    ]).then(([studentResponse, enrollmentResponse, subjectResponse]) => {
+      setStudents(studentResponse.data)
+      setEnrollments(enrollmentResponse.data)
+      setSubjects(subjectResponse.data)
+      if (studentResponse.data[0]) setSelectedStudent(String(studentResponse.data[0].id))
+    }).finally(() => setLoading(false))
+  }, [])
+
+  const enrollment = enrollments.find((item) => item.student_id === Number(selectedStudent))
+  useEffect(() => {
+    if (!enrollment) { setRows([]); return }
+    api.get<GradeRow[]>('/grades', { params: { enrollment_id: enrollment.id } })
+      .then((response) => setRows(response.data))
+  }, [enrollment?.id])
+
+  const student = students.find((item) => item.id === Number(selectedStudent))
+  const averages = rows.map((row) => row.average).filter((value): value is number => value !== null)
+  const average = averages.length ? (averages.reduce((sum, value) => sum + value, 0) / averages.length).toFixed(1) : '—'
+  const passed = rows.filter((row) => row.passed).length
+
+  if (loading) return <div className="center">Cargando información académica…</div>
+  return <div className="personal-page">
+    <div className="page-heading"><div><span className="eyebrow">Consulta académica</span><h1>{isGuardian ? 'Notas de mis representados' : 'Mis calificaciones'}</h1><p>Información privada disponible únicamente para esta cuenta.</p></div><span className="privacy-badge"><Icon name="shield" size={17}/> Vista protegida</span></div>
+    {students.length > 1 && <section className="dashboard-filters ward-filter"><div><Icon name="students"/><span><strong>Seleccionar estudiante</strong><small>Solo aparecen tus representados vinculados</small></span></div><label>Estudiante<select value={selectedStudent} onChange={(event) => setSelectedStudent(event.target.value)}>{students.map((item) => <option key={item.id} value={item.id}>{item.first_name} {item.last_name}</option>)}</select></label></section>}
+    {!student || !enrollment ? <section className="access-denied"><span><Icon name="grades" size={30}/></span><h1>Sin matrícula vinculada</h1><p>Solicita al administrador que vincule correctamente la cuenta.</p></section> : <>
+      <section className="student-profile-strip"><span className="avatar student-avatar">{student.first_name[0]}{student.last_name[0]}</span><div><small>Expediente personal</small><strong>{student.first_name} {student.last_name}</strong><span>Matrícula #{enrollment.id}</span></div><span className="status-chip"><i/> {enrollment.status}</span></section>
+      <section className="stats-grid learner-stats"><article className="stat-card"><span className="stat-icon tone-blue"><Icon name="grades"/></span><div><small>Promedio general</small><strong>{average}</strong><span>Escala institucional</span></div></article><article className="stat-card"><span className="stat-icon tone-green"><Icon name="check"/></span><div><small>Cursos aprobados</small><strong>{passed}</strong><span>De {rows.length} evaluados</span></div></article><article className="stat-card"><span className="stat-icon tone-violet"><Icon name="book"/></span><div><small>Cursos con notas</small><strong>{rows.length}</strong><span>Periodo actual</span></div></article></section>
+      <section className="analytics-card schedule-panel"><header className="card-title"><div><h3>Detalle de calificaciones</h3><p>Solo se muestran las notas de {student.first_name}.</p></div></header>{rows.length ? <div className="responsive-table"><table><thead><tr><th>Materia</th><th>Nota 1</th><th>Nota 2</th><th>Nota 3</th><th>Final</th><th>Promedio</th><th>Estado</th></tr></thead><tbody>{rows.map((row) => <tr key={`${row.enrollment_id}-${row.subject_id}`}><td><strong>{subjects.find((item) => item.id === row.subject_id)?.name ?? 'Materia'}</strong></td><td>{row.partial_one ?? '—'}</td><td>{row.partial_two ?? '—'}</td><td>{row.partial_three ?? '—'}</td><td>{row.final_note ?? '—'}</td><td><strong>{row.average ?? '—'}</strong></td><td>{row.passed == null ? 'Pendiente' : <span className={row.passed ? 'badge' : 'badge badge-danger'}>{row.passed ? 'Aprobado' : 'En proceso'}</span>}</td></tr>)}</tbody></table></div> : <div className="empty-inline"><Icon name="grades"/><span>Aún no se han registrado calificaciones.</span></div>}</section>
+    </>}
+  </div>
 }

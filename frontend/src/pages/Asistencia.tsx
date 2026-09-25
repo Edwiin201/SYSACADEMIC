@@ -1,6 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
+import { getRoleCode } from '../lib/access'
+import Icon from '../components/Icon'
+import PageHeader from '../components/PageHeader'
 
 interface Period { id: number; name: string; is_active: boolean }
 interface Program { id: number; name: string }
@@ -18,6 +21,7 @@ interface Enrollment {
 }
 interface AttendanceRow {
   enrollment_id: number
+  student_id?: number
   status: string
 }
 
@@ -30,6 +34,15 @@ const STATUS_OPTIONS = [
 
 export default function Asistencia() {
   const { user } = useAuth()
+  const roleCode = getRoleCode(user)
+  if (roleCode === 'ESTUDIANTE' || roleCode === 'APODERADO') {
+    return <PersonalAttendance isGuardian={roleCode === 'APODERADO'} />
+  }
+  return <AttendanceManagement />
+}
+
+function AttendanceManagement() {
+  const { user } = useAuth()
   const canEdit = user?.role === 'admin' || user?.role === 'docente'
 
   const [periods, setPeriods] = useState<Period[]>([])
@@ -38,7 +51,8 @@ export default function Asistencia() {
   const [sections, setSections] = useState<Section[]>([])
   const [students, setStudents] = useState<Student[]>([])
   const [attendance, setAttendance] = useState<AttendanceRow[]>([])
-  const today = new Date().toISOString().slice(0, 10)
+  const now = new Date()
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 
   const [filters, setFilters] = useState({
     period_id: '',
@@ -87,7 +101,7 @@ export default function Asistencia() {
     const list = await api.get<Enrollment[]>('/students/enrollments/list', {
       params: { period_id: filters.period_id, program_id: filters.program_id, grade_id: filters.grade_id },
     })
-    const active = list.data.filter((e) => e.status === 'activo')
+    const active = list.data.filter((e) => e.status === 'activo' && (!filters.section_id || e.section_id === Number(filters.section_id)))
 
     const records = await api.get<AttendanceRow[]>('/attendance', {
       params: { date_filter: filters.date, period_id: filters.period_id, program_id: filters.program_id, grade_id: filters.grade_id },
@@ -98,6 +112,7 @@ export default function Asistencia() {
     setAttendance(
       active.map((e) => ({
         enrollment_id: e.id,
+        student_id: e.student_id,
         status: recMap.get(e.id) ?? 'presente',
       })),
     )
@@ -105,7 +120,7 @@ export default function Asistencia() {
 
   useEffect(() => {
     load()
-  }, [filters.period_id, filters.program_id, filters.grade_id, filters.date])
+  }, [filters.period_id, filters.program_id, filters.grade_id, filters.section_id, filters.date])
 
   function setStatus(enrollmentId: number, status: string) {
     setAttendance((rows) =>
@@ -137,11 +152,13 @@ export default function Asistencia() {
     attendance.filter((r) => r.status === value).length
 
   return (
-    <div>
-      <h1>✅ Asistencia</h1>
-      <p className="muted">
-        Registra la asistencia diaria de los estudiantes por curso.
-      </p>
+    <div className="module-page">
+      <PageHeader
+        icon="attendance"
+        eyebrow="Seguimiento académico"
+        title="Asistencia"
+        description="Registra y consulta la asistencia diaria de los estudiantes por curso."
+      />
 
       <div className="card form-grid">
         <label>
@@ -203,7 +220,7 @@ export default function Asistencia() {
             </thead>
             <tbody>
               {attendance.map((r) => {
-                const st = studentOf(r.enrollment_id)
+                const st = studentOf(r.student_id ?? 0)
                 return (
                   <tr key={r.enrollment_id}>
                     <td>
@@ -246,4 +263,44 @@ export default function Asistencia() {
       )}
     </div>
   )
+}
+
+interface PersonalAttendanceRow extends AttendanceRow { date: string }
+
+function PersonalAttendance({ isGuardian }: { isGuardian: boolean }) {
+  const [students, setStudents] = useState<Student[]>([])
+  const [enrollments, setEnrollments] = useState<Enrollment[]>([])
+  const [records, setRecords] = useState<PersonalAttendanceRow[]>([])
+  const [selectedStudent, setSelectedStudent] = useState('')
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    Promise.all([
+      api.get<Student[]>('/students'),
+      api.get<Enrollment[]>('/students/enrollments/list'),
+      api.get<PersonalAttendanceRow[]>('/attendance'),
+    ]).then(([studentResponse, enrollmentResponse, attendanceResponse]) => {
+      setStudents(studentResponse.data)
+      setEnrollments(enrollmentResponse.data)
+      setRecords(attendanceResponse.data)
+      if (studentResponse.data[0]) setSelectedStudent(String(studentResponse.data[0].id))
+    }).finally(() => setLoading(false))
+  }, [])
+
+  const student = students.find((item) => item.id === Number(selectedStudent))
+  const enrollment = enrollments.find((item) => item.student_id === student?.id)
+  const attendance = records.filter((item) => item.enrollment_id === enrollment?.id)
+  const count = (status: string) => attendance.filter((item) => item.status === status).length
+  const rate = attendance.length ? Math.round((count('presente') + count('justificado')) / attendance.length * 100) : 0
+
+  if (loading) return <div className="center">Cargando asistencia…</div>
+  return <div className="personal-page">
+    <div className="page-heading"><div><span className="eyebrow">Seguimiento personal</span><h1>{isGuardian ? 'Asistencia de mis representados' : 'Mi asistencia'}</h1><p>El historial está limitado a la cuenta autenticada.</p></div><span className="privacy-badge"><Icon name="shield" size={17}/> Vista protegida</span></div>
+    {students.length > 1 && <section className="dashboard-filters ward-filter"><div><Icon name="students"/><span><strong>Seleccionar estudiante</strong><small>Solo aparecen tus representados vinculados</small></span></div><label>Estudiante<select value={selectedStudent} onChange={(event) => setSelectedStudent(event.target.value)}>{students.map((item) => <option key={item.id} value={item.id}>{item.first_name} {item.last_name}</option>)}</select></label></section>}
+    {!student || !enrollment ? <section className="access-denied"><span><Icon name="attendance" size={30}/></span><h1>Sin matrícula vinculada</h1><p>Solicita al administrador que revise la vinculación de esta cuenta.</p></section> : <>
+      <section className="student-profile-strip"><span className="avatar student-avatar">{student.first_name[0]}{student.last_name[0]}</span><div><small>Historial de asistencia</small><strong>{student.first_name} {student.last_name}</strong><span>Matrícula #{enrollment.id}</span></div><span className="status-chip"><i/> {rate}% asistencia</span></section>
+      <section className="stats-grid learner-stats"><article className="stat-card"><span className="stat-icon tone-green"><Icon name="check"/></span><div><small>Presentes</small><strong>{count('presente')}</strong><span>Registros confirmados</span></div></article><article className="stat-card"><span className="stat-icon tone-amber"><Icon name="calendar"/></span><div><small>Tardanzas</small><strong>{count('tardanza')}</strong><span>Durante el periodo</span></div></article><article className="stat-card"><span className="stat-icon tone-blue"><Icon name="attendance"/></span><div><small>Justificadas</small><strong>{count('justificado')}</strong><span>Ausencias justificadas</span></div></article><article className="stat-card"><span className="stat-icon tone-violet"><Icon name="grades"/></span><div><small>Total de sesiones</small><strong>{attendance.length}</strong><span>Clases registradas</span></div></article></section>
+      <section className="analytics-card schedule-panel"><header className="card-title"><div><h3>Historial reciente</h3><p>Solo registros correspondientes a {student.first_name}.</p></div></header>{attendance.length ? <div className="responsive-table"><table><thead><tr><th>Fecha</th><th>Estado</th></tr></thead><tbody>{attendance.map((item, index) => <tr key={`${item.date}-${index}`}><td>{new Intl.DateTimeFormat('es-PE').format(new Date(`${item.date}T12:00:00`))}</td><td><span className={`attendance-status status-${item.status}`}>{STATUS_OPTIONS.find((option) => option.value === item.status)?.label ?? item.status}</span></td></tr>)}</tbody></table></div> : <div className="empty-inline"><Icon name="attendance"/><span>Aún no existen registros de asistencia.</span></div>}</section>
+    </>}
+  </div>
 }

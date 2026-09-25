@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
+import PageHeader from '../components/PageHeader'
 
 interface Student {
   id: number
@@ -112,28 +113,29 @@ export default function Estudiantes() {
   const [tab, setTab] = useState<Tab>('estudiantes')
 
   return (
-    <div>
-      <h1>👩‍🎓 Estudiantes y Matrícula</h1>
-      <p className="muted">
-        Registra a los estudiantes, matrícalos en el período académico y
-        gestiona sus apoderados.
-      </p>
+    <div className="module-page">
+      <PageHeader
+        icon="students"
+        eyebrow="Comunidad educativa"
+        title="Estudiantes y matrícula"
+        description="Gestiona expedientes, matrículas, apoderados y el seguimiento de egresos."
+      />
 
       <div className="tabs">
         <button className={tab === 'estudiantes' ? 'active' : ''} onClick={() => setTab('estudiantes')}>
-          📋 Estudiantes
+          Estudiantes
         </button>
         <button className={tab === 'matriculas' ? 'active' : ''} onClick={() => setTab('matriculas')}>
-          🎫 Matrículas
+          Matrículas
         </button>
         <button className={tab === 'apoderados' ? 'active' : ''} onClick={() => setTab('apoderados')}>
-          👪 Apoderados
+          Apoderados
         </button>
         <button className={tab === 'espera' ? 'active' : ''} onClick={() => setTab('espera')}>
-          ⏳ Lista de espera
+          Lista de espera
         </button>
         <button className={tab === 'egresos' ? 'active' : ''} onClick={() => setTab('egresos')}>
-          🎓 Exp. egreso
+          Expedientes de egreso
         </button>
       </div>
 
@@ -479,7 +481,7 @@ function MatriculasTab({ isAdmin }: { isAdmin: boolean }) {
         setSuccess('Matrícula creada correctamente.')
       } else {
         setLastEnrollment(null)
-        setNotice(`⏳ ${res.data.message}`)
+        setNotice(res.data.message)
       }
       loadEnrollments()
     } catch (err: unknown) {
@@ -520,7 +522,7 @@ function MatriculasTab({ isAdmin }: { isAdmin: boolean }) {
             </select>
           </label>
           <label>
-            Período * 
+            Período *
             <select value={form.period_id} onChange={(e) => setForm({ ...form, period_id: e.target.value })} required>
               {periods.map((p) => (
                 <option key={p.id} value={p.id}>{p.name}{p.is_active ? ' (activo)' : ''}</option>
@@ -583,7 +585,7 @@ function MatriculasTab({ isAdmin }: { isAdmin: boolean }) {
 
       {lastEnrollment && lastEnrollment.courses.length > 0 && (
         <div className="card">
-          <h4>📚 Cursos inscritos ({lastEnrollment.courses.length})</h4>
+          <h4>Cursos inscritos ({lastEnrollment.courses.length})</h4>
           <table>
             <thead>
               <tr>
@@ -841,8 +843,8 @@ function ApoderadosTab({ isAdmin }: { isAdmin: boolean }) {
                   <div className="muted">{l.username ? `cuenta: ${l.username}` : 'sin cuenta'}</div>
                 </td>
                 <td>{l.relationship}</td>
-                <td>{l.is_primary_contact ? '✅ Sí' : '—'}</td>
-                <td>{l.authorized_pickup ? '✅ Sí' : '—'}</td>
+                <td>{l.is_primary_contact ? <span className="badge">Sí</span> : '—'}</td>
+                <td>{l.authorized_pickup ? <span className="badge">Sí</span> : '—'}</td>
                 {isAdmin && (
                   <td>
                     <button className="btn btn-ghost small-btn" onClick={() => unlink(l.id)}>Desvincular</button>

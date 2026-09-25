@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
+import PageHeader from '../components/PageHeader'
 
 interface Institution {
   id: number
@@ -54,28 +55,29 @@ export default function Institucion() {
   const [tab, setTab] = useState<Tab>('institucion')
 
   return (
-    <div>
-      <h1>🏛️ Configuración de la Institución</h1>
-      <p className="muted">
-        Aquí se define cómo se adapta el sistema: tipo de institución, períodos
-        académicos y escala de notas.
-      </p>
+    <div className="module-page">
+      <PageHeader
+        icon="building"
+        eyebrow="Administración institucional"
+        title="Configuración de la institución"
+        description="Define la identidad, los períodos académicos, las escalas de notas y las reglas generales."
+      />
 
       <div className="tabs">
         <button className={tab === 'institucion' ? 'active' : ''} onClick={() => setTab('institucion')}>
-          🏛️ Institución
+          Institución
         </button>
         <button className={tab === 'periodos' ? 'active' : ''} onClick={() => setTab('periodos')}>
-          📅 Períodos
+          Períodos
         </button>
         <button className={tab === 'escalas' ? 'active' : ''} onClick={() => setTab('escalas')}>
-          📊 Escalas de notas
+          Escalas de notas
         </button>
         <button className={tab === 'config' ? 'active' : ''} onClick={() => setTab('config')}>
-          ⚙️ Configuración
+          Configuración
         </button>
         <button className={tab === 'auditoria' ? 'active' : ''} onClick={() => setTab('auditoria')}>
-          🛡️ Auditoría
+          Auditoría
         </button>
       </div>
 

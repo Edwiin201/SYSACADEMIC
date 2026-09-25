@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
+import PageHeader from '../components/PageHeader'
 
 interface Docente {
   id: number
@@ -89,12 +90,13 @@ export default function Docentes() {
   }
 
   return (
-    <div>
-      <h1>👨‍🏫 Docentes</h1>
-      <p className="muted">
-        Registra a los docentes de la institución. Cada docente recibe una
-        cuenta de usuario (usuario: documento, clave: 123456) con rol docente.
-      </p>
+    <div className="module-page">
+      <PageHeader
+        icon="teacher"
+        eyebrow="Talento institucional"
+        title="Docentes"
+        description="Administra la información profesional, el contacto y el acceso de cada docente."
+      />
 
       {canEdit && (
         <form onSubmit={handleSubmit} className="form-grid card">

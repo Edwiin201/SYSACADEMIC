@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
+import PageHeader from '../components/PageHeader'
 
 interface Institution {
   id: number
@@ -134,13 +135,15 @@ export default function Academico() {
   }
 
   return (
-    <div>
-      <h1>📚 Estructura Académica</h1>
-      <p className="muted">
-        {esUniversidad
+    <div className="module-page">
+      <PageHeader
+        icon="book"
+        eyebrow="Administración académica"
+        title="Estructura académica"
+        description={esUniversidad
           ? 'Organiza las carreras, sus ciclos y las materias con créditos.'
           : 'Organiza los niveles, grados, secciones y las materias del colegio.'}
-      </p>
+      />
 
       <div className="tabs">
         {(Object.keys(tabLabels) as Tab[]).map((t) => (

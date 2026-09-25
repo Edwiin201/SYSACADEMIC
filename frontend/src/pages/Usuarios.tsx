@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
+import { getRoleCode, ROLE_META, type RoleCode } from '../lib/access'
+import PageHeader from '../components/PageHeader'
 
 interface User {
   id: number
@@ -8,15 +10,17 @@ interface User {
   email: string
   full_name: string
   role: string
+  role_code: string
   is_active: boolean
   created_at: string
 }
 
 const ROLES = [
-  { value: 'admin', label: 'Administrador' },
+  { value: 'super_admin', label: 'Superadministrador', superOnly: true },
+  { value: 'admin_institucional', label: 'Administrador institucional' },
   { value: 'docente', label: 'Docente' },
   { value: 'estudiante', label: 'Estudiante' },
-  { value: 'representante', label: 'Representante' },
+  { value: 'apoderado', label: 'Apoderado' },
 ]
 
 const ROLE_BADGE: Record<string, string> = {
@@ -30,17 +34,21 @@ export default function Usuarios() {
   const { user } = useAuth()
   if (user?.role !== 'admin') {
     return (
-      <div>
-        <h1>🔐 Usuarios y Permisos</h1>
-        <p className="muted">Solo el administrador puede gestionar usuarios.</p>
+      <div className="module-page">
+        <PageHeader
+          icon="shield"
+          eyebrow="Seguridad y acceso"
+          title="Usuarios y permisos"
+          description="Solo el administrador puede gestionar las cuentas institucionales."
+        />
       </div>
     )
   }
 
-  return <UsuariosAdmin />
+  return <UsuariosAdmin roleCode={getRoleCode(user)} />
 }
 
-function UsuariosAdmin() {
+function UsuariosAdmin({ roleCode }: { roleCode: RoleCode }) {
   const [users, setUsers] = useState<User[]>([])
   const [form, setForm] = useState({
     username: '',
@@ -77,13 +85,21 @@ function UsuariosAdmin() {
   }
 
   return (
-    <div>
-      <h1>🔐 Usuarios y Permisos</h1>
-      <p className="muted">
-        Gestiona las cuentas del sistema y asigna roles (admin, docente,
-        estudiante, representante). Los roles controlan el acceso a cada
-        módulo.
-      </p>
+    <div className="module-page">
+      <PageHeader
+        icon="shield"
+        eyebrow="Seguridad y acceso"
+        title="Usuarios y permisos"
+        description="Gestiona las cuentas institucionales y asigna el nivel de acceso adecuado a cada persona."
+      />
+
+      <section className="role-matrix">
+        {(Object.entries(ROLE_META) as [RoleCode, (typeof ROLE_META)[RoleCode]][]).map(([code, meta]) => (
+          <article key={code} className={code === roleCode ? 'current' : ''}>
+            <span>{code.replace('_', ' ')}</span><strong>{meta.label}</strong><small>{meta.scope}</small>
+          </article>
+        ))}
+      </section>
 
       <form onSubmit={handleSubmit} className="form-grid card">
         <h2 className="full">Nuevo usuario</h2>
@@ -127,7 +143,7 @@ function UsuariosAdmin() {
         <label className="full">
           Rol *
           <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-            {ROLES.map((r) => (
+            {ROLES.filter((role) => !role.superOnly || roleCode === 'SUPERADMIN').map((r) => (
               <option key={r.value} value={r.value}>{r.label}</option>
             ))}
           </select>
@@ -161,7 +177,7 @@ function UsuariosAdmin() {
                 <td>{u.email}</td>
                 <td>
                   <span className={ROLE_BADGE[u.role] ?? 'badge'}>
-                    {ROLES.find((r) => r.value === u.role)?.label ?? u.role}
+                    {u.role_code && ROLE_META[u.role_code as RoleCode]?.label || ROLES.find((r) => r.value === u.role)?.label || u.role}
                   </span>
                 </td>
                 <td>{u.is_active ? <span className="badge">Activo</span> : 'Inactivo'}</td>

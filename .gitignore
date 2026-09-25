@@ -20,3 +20,7 @@ frontend/tsconfig.node.tsbuildinfo
 .vscode/
 .idea/
 *.log
+*.log.err
+
+# Dump binario del usuario (no versionar)
+/AAAAA.sql

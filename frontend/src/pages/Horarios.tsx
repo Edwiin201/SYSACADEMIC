@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
+import PageHeader from '../components/PageHeader'
 
 interface Program { id: number; name: string }
 interface Grade { id: number; program_id: number; name: string }
@@ -175,13 +176,13 @@ export default function Horarios() {
       .sort((a, b) => (a.start_time < b.start_time ? -1 : 1))
 
   return (
-    <div>
-      <h1>🗓️ Horarios</h1>
-      <p className="muted">
-        Asigna materias a días y horas por curso para construir la parrilla
-        semanal. Cada clase puede asignar un docente (por asignación) y un
-        salón.
-      </p>
+    <div className="module-page">
+      <PageHeader
+        icon="calendar"
+        eyebrow="Planificación académica"
+        title="Horarios"
+        description="Organiza la jornada semanal por curso, materia, docente y aula."
+      />
 
       <div className="card form-grid">
         <label>
@@ -335,7 +336,7 @@ export default function Horarios() {
                     <div key={s.id} className="schedule-chip">
                       <strong>{s.start_time.slice(0, 5)}–{s.end_time.slice(0, 5)}</strong>
                       <div>{subjectName(s.subject_id)}</div>
-                      {s.teacher_name && <small>👨‍🏫 {s.teacher_name}</small>}
+                      {s.teacher_name && <small>Docente: {s.teacher_name}</small>}
                       {s.salon_name && <small>🏫 {s.salon_name}</small>}
                       {s.classroom && <small>📌 {s.classroom}</small>}
                       {isAdmin && (

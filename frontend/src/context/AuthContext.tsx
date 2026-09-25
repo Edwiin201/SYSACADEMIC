@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from 'react'
 import api from '../services/api'
+import type { InstitutionInfo } from '../lib/institution'
 
 export interface User {
   id: number
@@ -13,12 +14,15 @@ export interface User {
   email: string
   full_name: string
   role: string
+  role_code: string
+  permisos: string[]
   is_active: boolean
 }
 
 interface AuthContextType {
   user: User | null
   token: string | null
+  institution: InstitutionInfo | null
   loading: boolean
   login: (username: string, password: string) => Promise<void>
   logout: () => void
@@ -31,6 +35,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.getItem('token'),
   )
   const [user, setUser] = useState<User | null>(null)
+  const [institution, setInstitution] = useState<InstitutionInfo | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -38,15 +43,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false)
       return
     }
-    api
-      .get<User>('/auth/me')
-      .then((res) => setUser(res.data))
+    Promise.all([
+      api.get<User>('/auth/me'),
+      api.get<InstitutionInfo>('/institutions/current').catch(() => null),
+    ])
+      .then(([me, current]) => {
+        setUser(me.data)
+        setInstitution(current?.data ?? null)
+      })
       .catch(() => {
         localStorage.removeItem('token')
         setToken(null)
       })
       .finally(() => setLoading(false))
   }, [token])
+
+  useEffect(() => {
+    function expireSession() {
+      setToken(null)
+      setUser(null)
+      setInstitution(null)
+    }
+    window.addEventListener('session-expired', expireSession)
+    return () => window.removeEventListener('session-expired', expireSession)
+  }, [])
 
   async function login(username: string, password: string) {
     const res = await api.post<{ access_token: string }>('/auth/login', {
@@ -55,18 +75,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })
     localStorage.setItem('token', res.data.access_token)
     setToken(res.data.access_token)
-    const me = await api.get<User>('/auth/me')
+    const [me, current] = await Promise.all([
+      api.get<User>('/auth/me'),
+      api.get<InstitutionInfo>('/institutions/current').catch(() => null),
+    ])
     setUser(me.data)
+    setInstitution(current?.data ?? null)
   }
 
   function logout() {
     localStorage.removeItem('token')
     setToken(null)
     setUser(null)
+    setInstitution(null)
   }
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, login, logout }}>
+    <AuthContext.Provider value={{ user, token, institution, loading, login, logout }}>
       {children}
     </AuthContext.Provider>
   )

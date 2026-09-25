@@ -1,6 +1,7 @@
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { useAuth } from './context/AuthContext'
 import ProtectedRoute from './components/ProtectedRoute'
+import AccessRoute from './components/AccessRoute'
 import Layout from './components/Layout'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
@@ -13,11 +14,18 @@ import Asistencia from './pages/Asistencia'
 import Horarios from './pages/Horarios'
 import Pagos from './pages/Pagos'
 import Usuarios from './pages/Usuarios'
+import Icon from './components/Icon'
 
 export default function App() {
   const { loading } = useAuth()
 
-  if (loading) return <div className="center">Cargando…</div>
+  if (loading) return (
+    <div className="app-loading" role="status" aria-live="polite">
+      <span className="app-loading-mark"><Icon name="shield" size={26} /></span>
+      <div><strong>SYS ACADEMIC</strong><span>Preparando tu espacio institucional</span></div>
+      <span className="app-loading-bar" aria-hidden="true"><i /></span>
+    </div>
+  )
 
   return (
     <Routes>
@@ -25,15 +33,15 @@ export default function App() {
       <Route element={<ProtectedRoute />}>
         <Route element={<Layout />}>
           <Route path="/" element={<Dashboard />} />
-          <Route path="/institucion" element={<Institucion />} />
-          <Route path="/academico" element={<Academico />} />
-          <Route path="/docentes" element={<Docentes />} />
-          <Route path="/estudiantes" element={<Estudiantes />} />
-          <Route path="/notas" element={<Notas />} />
-          <Route path="/asistencia" element={<Asistencia />} />
-          <Route path="/horarios" element={<Horarios />} />
-          <Route path="/pagos" element={<Pagos />} />
-          <Route path="/usuarios" element={<Usuarios />} />
+          <Route path="/institucion" element={<AccessRoute anyOf={['instituciones:editar', 'instituciones:supervisar']}><Institucion /></AccessRoute>} />
+          <Route path="/academico" element={<AccessRoute anyOf={['periodos:gestionar', 'cursos:gestionar', 'salones:gestionar']}><Academico /></AccessRoute>} />
+          <Route path="/docentes" element={<AccessRoute anyOf={['docentes:gestionar']}><Docentes /></AccessRoute>} />
+          <Route path="/estudiantes" element={<AccessRoute anyOf={['estudiantes:gestionar', 'matriculas:gestionar']}><Estudiantes /></AccessRoute>} />
+          <Route path="/notas" element={<AccessRoute anyOf={['notas:consultar', 'notas:registrar']}><Notas /></AccessRoute>} />
+          <Route path="/asistencia" element={<AccessRoute anyOf={['asistencia:consultar', 'asistencia:registrar']}><Asistencia /></AccessRoute>} />
+          <Route path="/horarios" element={<AccessRoute anyOf={['horarios:gestionar']}><Horarios /></AccessRoute>} />
+          <Route path="/pagos" element={<AccessRoute anyOf={['finanzas:gestionar']}><Pagos /></AccessRoute>} />
+          <Route path="/usuarios" element={<AccessRoute anyOf={['usuarios:gestionar']}><Usuarios /></AccessRoute>} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

@@ -117,3 +117,26 @@ en [`docs/modelo_bd_propuesto.sql`](./docs/modelo_bd_propuesto.sql).
 | `docente` | Registra notas y asistencia |
 | `estudiante` | Consulta su información |
 | `representante` | Representante legal del estudiante (colegio) |
+
+### 🖥️ Vistas del frontend (rol × tipo de institución)
+
+Cada sesión dibuja un dashboard según **dos ejes**: el rol del usuario (módulos y
+contenido) y el **tipo de institución** (`colegio` / `universidad`), que define la
+*etiqueta* visible en la plataforma y el tema visual del panel.
+
+| Rol | `colegio` | `universidad` |
+|-----|-----------|---------------|
+| **Superadministrador** | Consola global propia (todos los módulos, sin restricciones) · etiqueta **COLEGIO** | Consola global propia · etiqueta **UNIVERSIDAD** |
+| **Admin institucional** | Vista institucional · etiqueta **COLEGIO** (tema escolar) | Vista institucional · etiqueta **UNIVERSIDAD** (tema universitario) |
+| **Docente** | Vista docente · etiqueta **COLEGIO** | Vista docente · etiqueta **UNIVERSIDAD** |
+| **Apoderado** | Vista de seguimiento familiar · etiqueta **COLEGIO** | ❌ Vista omitida (no aplica) |
+| **Estudiante** | Vista de estudiante · etiqueta **COLEGIO** | Vista de estudiante · etiqueta **UNIVERSIDAD** |
+
+- La etiqueta (`inst-chip`) se muestra en la barra lateral, el topbar y el hero del
+  dashboard, con su tema de color (`theme-colegio` / `theme-universidad`).
+- El SUPERADMIN recibe un hero de **consola global** con estética propia
+  (`is-global`), distinto al dashboard institucional del admin.
+- La universidad **no maneja apoderados**: si un usuario `representante` accede en
+  una institución tipo `universidad`, se muestra un aviso y no la vista de apoderado.
+- Fuente del tipo: `GET /api/institutions/current` → `institution.type`
+  (resuelto por el contexto multiinstitución `X-Institution-Id`).

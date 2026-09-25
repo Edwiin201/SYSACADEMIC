@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
+import PageHeader from '../components/PageHeader'
 
 interface Concept {
   id: number
@@ -71,25 +72,26 @@ export default function Pagos() {
   const [tab, setTab] = useState<Tab>('cobros')
 
   return (
-    <div>
-      <h1>💳 Pagos y Cobros</h1>
-      <p className="muted">
-        Administra conceptos de cobro, genera obligaciones para los
-        matriculados y registra los pagos.
-      </p>
+    <div className="module-page">
+      <PageHeader
+        icon="payments"
+        eyebrow="Gestión financiera"
+        title="Pagos y cobros"
+        description="Administra conceptos, obligaciones, pagos, becas y el historial de operaciones."
+      />
 
       <div className="tabs">
         <button className={tab === 'cobros' ? 'active' : ''} onClick={() => setTab('cobros')}>
-          💰 Cobros y pagos
+          Cobros y pagos
         </button>
         <button className={tab === 'conceptos' ? 'active' : ''} onClick={() => setTab('conceptos')}>
-          🏷️ Conceptos
+          Conceptos
         </button>
         <button className={tab === 'registros' ? 'active' : ''} onClick={() => setTab('registros')}>
-          🧾 Historial de operaciones
+          Historial de operaciones
         </button>
         <button className={tab === 'becas' ? 'active' : ''} onClick={() => setTab('becas')}>
-          🎓 Becas y convenios
+          Becas y convenios
         </button>
       </div>
 
@@ -103,6 +105,7 @@ export default function Pagos() {
 
 /* ── Cobros y pagos ─────────────────────────────────────────────── */
 function CobrosTab({ isAdmin }: { isAdmin: boolean }) {
+  const [currency, setCurrency] = useState('PEN')
   const [periods, setPeriods] = useState<Period[]>([])
   const [programs, setPrograms] = useState<Program[]>([])
   const [concepts, setConcepts] = useState<Concept[]>([])
@@ -120,6 +123,7 @@ function CobrosTab({ isAdmin }: { isAdmin: boolean }) {
   const [message, setMessage] = useState('')
 
   useEffect(() => {
+    api.get<{ moneda: string }>('/institutions/config').then((res) => setCurrency(res.data.moneda)).catch(() => {})
     api.get<Period[]>('/academic-periods').then((res) => {
       setPeriods(res.data)
       const active = res.data.find((p) => p.is_active) ?? res.data[0]
@@ -251,9 +255,21 @@ function CobrosTab({ isAdmin }: { isAdmin: boolean }) {
   }
   const conceptName = (id: number) => concepts.find((c) => c.id === id)?.name ?? '—'
   const periodName = (id: number) => periods.find((p) => p.id === id)?.name ?? '—'
+  const billable = payments.filter((item) => item.status !== 'anulado')
+  const totalDue = billable.reduce((sum, item) => sum + item.amount, 0)
+  const totalPaid = billable.reduce((sum, item) => sum + item.paid_amount, 0)
+  const totalOutstanding = billable.reduce((sum, item) => sum + item.outstanding, 0)
+  const money = (value: number) => new Intl.NumberFormat('es-PE', { style: 'currency', currency }).format(value)
+  const byConcept = concepts.map((concept) => ({ ...concept, amount: billable.filter((item) => item.concept_id === concept.id).reduce((sum, item) => sum + item.amount, 0) })).filter((concept) => concept.amount > 0)
 
   return (
     <div className="panel">
+      <section className="finance-summary" aria-label="Resumen de cobranza">
+        <article><span>Obligaciones emitidas</span><strong>{money(totalDue)}</strong><small>{billable.length} cobros vigentes en el filtro actual</small></article>
+        <article><span>Importe recaudado</span><strong>{money(totalPaid)}</strong><small>{totalDue ? `${Math.round(totalPaid / totalDue * 100)}% de la cartera` : 'Sin cobros registrados'}</small></article>
+        <article><span>Saldo pendiente</span><strong>{money(totalOutstanding)}</strong><small>Por cobrar</small></article>
+      </section>
+      {byConcept.length > 0 && <section className="analytics-card finance-chart"><header className="card-title"><div><h3>Cobros por concepto</h3><p>Distribución del importe emitido con los filtros aplicados</p></div></header><div className="horizontal-bars">{byConcept.map((concept) => <div key={concept.id}><span title={concept.name}>{concept.name}</span><div><i style={{ width: `${concept.amount / Math.max(...byConcept.map((item) => item.amount)) * 100}%` }} /></div><strong>{Math.round(concept.amount / totalDue * 100)}%</strong></div>)}</div></section>}
       {/* Generación en masa */}
       {isAdmin && (
         <form onSubmit={handleGenerate} className="form-grid card">
