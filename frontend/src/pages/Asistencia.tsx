@@ -4,6 +4,8 @@ import { useAuth } from '../context/AuthContext'
 import { getRoleCode, hasAnyPermission } from '../lib/access'
 import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
+import Modal from '../components/Modal'
+import ConfirmDialog from '../components/ConfirmDialog'
 
 interface Period { id: number; name: string; is_active: boolean }
 interface Program { id: number; name: string }
@@ -24,6 +26,14 @@ interface AttendanceRow {
   student_id?: number
   status: string
 }
+/** Registro tal como lo devuelve GET /attendance (asistencia marcada por estudiante). */
+interface AttendanceRecord {
+  id: number
+  enrollment_id: number
+  date: string
+  status: string
+  created_at?: string
+}
 
 interface Ward {
   id: number
@@ -37,6 +47,95 @@ const STATUS_OPTIONS = [
   { value: 'tardanza', label: 'Tardanza' },
   { value: 'justificado', label: 'Justificado' },
 ]
+
+/** Tope de filas del listado para no renderizar historiales enormes. */
+const MAX_ROWS = 200
+
+interface Filters {
+  period_id: string
+  program_id: string
+  grade_id: string
+  section_id: string
+  date: string
+}
+
+const statusLabel = (value: string) =>
+  STATUS_OPTIONS.find((option) => option.value === value)?.label ?? value
+
+function isoDate(value: string) {
+  return value.slice(0, 10)
+}
+
+function formatDate(value: string) {
+  const iso = isoDate(value)
+  const parsed = new Date(`${iso}T12:00:00`)
+  return Number.isNaN(parsed.getTime()) ? iso : new Intl.DateTimeFormat('es-PE').format(parsed)
+}
+
+/**
+ * Selects de dependencia (período → programa → grado → sección → fecha).
+ * Se usan tanto en el filtro del listado como en el formulario del modal,
+ * de modo que el contexto del curso es siempre el mismo.
+ */
+function DependencyFields({
+  filters,
+  periods,
+  programs,
+  grades,
+  sections,
+  dateFull = false,
+  onChange,
+}: {
+  filters: Filters
+  periods: Period[]
+  programs: Program[]
+  grades: Grade[]
+  sections: Section[]
+  dateFull?: boolean
+  onChange: (key: keyof Filters, value: string) => void
+}) {
+  return (
+    <>
+      <label>
+        Período
+        <select value={filters.period_id} onChange={(e) => onChange('period_id', e.target.value)}>
+          {periods.map((p) => (
+            <option key={p.id} value={p.id}>{p.name}</option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Programa
+        <select value={filters.program_id} onChange={(e) => onChange('program_id', e.target.value)}>
+          {programs.map((p) => (
+            <option key={p.id} value={p.id}>{p.name}</option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Grado
+        <select value={filters.grade_id} onChange={(e) => onChange('grade_id', e.target.value)}>
+          {grades.map((g) => (
+            <option key={g.id} value={g.id}>{g.name}</option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Sección
+        <select value={filters.section_id} onChange={(e) => onChange('section_id', e.target.value)}>
+          <option value="">Todas</option>
+          {sections.map((s) => (
+            <option key={s.id} value={s.id}>{s.name}</option>
+          ))}
+        </select>
+      </label>
+      <label className={dateFull ? 'full' : undefined}>
+        Fecha *
+        <input type="date" value={filters.date} onChange={(e) => onChange('date', e.target.value)} />
+      </label>
+    </>
+  )
+}
 
 export default function Asistencia() {
   const { user } = useAuth()
@@ -56,6 +155,8 @@ function AttendanceManagement() {
   const [grades, setGrades] = useState<Grade[]>([])
   const [sections, setSections] = useState<Section[]>([])
   const [students, setStudents] = useState<Student[]>([])
+  const [enrollments, setEnrollments] = useState<Enrollment[]>([])
+  const [records, setRecords] = useState<AttendanceRecord[]>([])
   const [attendance, setAttendance] = useState<AttendanceRow[]>([])
   const now = new Date()
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
@@ -67,9 +168,14 @@ function AttendanceManagement() {
     section_id: '',
     date: today,
   })
-  const [saving, setSaving] = useState(false)
-  const [message, setMessage] = useState('')
+  const [modalOpen, setModalOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
+  const [listError, setListError] = useState('')
+  const [pendingDelete, setPendingDelete] = useState<AttendanceRecord | null>(null)
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
 
   useEffect(() => {
     api.get<Period[]>('/academic-periods').then((res) => {
@@ -102,26 +208,50 @@ function AttendanceManagement() {
 
   const studentOf = (studentId: number) => students.find((s) => s.id === studentId)
 
+  const studentLabel = (enrollmentId: number) => {
+    const enrollment = enrollments.find((e) => e.id === enrollmentId)
+    const st = enrollment ? studentOf(enrollment.student_id) : undefined
+    return st ? `${st.last_name}, ${st.first_name}` : `matrícula #${enrollmentId}`
+  }
+
+  /**
+   * Carga el curso seleccionado: matrículas activas (para marcar) y asistencias
+   * ya registradas (listado). Los estados de la fecha elegida se toman del
+   * propio listado, por lo que un solo request cubre ambos casos.
+   */
   async function load() {
-    if (!filters.period_id || !filters.program_id || !filters.grade_id || !filters.date) return
-    const list = await api.get<Enrollment[]>('/students/enrollments/list', {
-      params: { period_id: filters.period_id, program_id: filters.program_id, grade_id: filters.grade_id },
-    })
-    const active = list.data.filter((e) => e.status === 'activo' && (!filters.section_id || e.section_id === Number(filters.section_id)))
+    if (!filters.period_id || !filters.program_id || !filters.grade_id) return
+    try {
+      const list = await api.get<Enrollment[]>('/students/enrollments/list', {
+        params: { period_id: filters.period_id, program_id: filters.program_id, grade_id: filters.grade_id },
+      })
+      const active = list.data.filter((e) => e.status === 'activo' && (!filters.section_id || e.section_id === Number(filters.section_id)))
 
-    const records = await api.get<AttendanceRow[]>('/attendance', {
-      params: { date_filter: filters.date, period_id: filters.period_id, program_id: filters.program_id, grade_id: filters.grade_id },
-    })
-    const recMap = new Map<number, string>()
-    records.data.forEach((r) => recMap.set(r.enrollment_id, r.status))
+      const res = await api.get<AttendanceRecord[]>('/attendance', {
+        params: { period_id: filters.period_id, program_id: filters.program_id, grade_id: filters.grade_id },
+      })
+      const scoped = filters.section_id
+        ? res.data.filter((r) => active.some((e) => e.id === r.enrollment_id))
+        : res.data
+      setRecords(scoped)
+      setEnrollments(active)
 
-    setAttendance(
-      active.map((e) => ({
-        enrollment_id: e.id,
-        student_id: e.student_id,
-        status: recMap.get(e.id) ?? 'presente',
-      })),
-    )
+      const recMap = new Map<number, string>()
+      scoped.forEach((r) => {
+        if (isoDate(r.date) === filters.date) recMap.set(r.enrollment_id, r.status)
+      })
+      setAttendance(
+        active.map((e) => ({
+          enrollment_id: e.id,
+          student_id: e.student_id,
+          status: recMap.get(e.id) ?? 'presente',
+        })),
+      )
+      setListError('')
+    } catch (err: unknown) {
+      const ex = err as { response?: { data?: { detail?: string } } }
+      setListError(ex.response?.data?.detail ?? 'No se pudo cargar la asistencia del curso.')
+    }
   }
 
   useEffect(() => {
@@ -134,28 +264,76 @@ function AttendanceManagement() {
     )
   }
 
-  async function handleSave(e: FormEvent) {
-    e.preventDefault()
-    setSaving(true)
-    setMessage('')
+  const setFilter = (key: keyof typeof filters, value: string) =>
+    setFilters((f) => ({ ...f, [key]: value }))
+
+  function openCreate() {
     setError('')
+    setNotice('')
+    setModalOpen(true)
+  }
+
+  function closeCreate() {
+    if (busy) return
+    setModalOpen(false)
+    setError('')
+  }
+
+  async function handleCreate(e: FormEvent) {
+    e.preventDefault()
+    if (attendance.length === 0) {
+      setError('No hay estudiantes matriculados en el curso seleccionado.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    setNotice('')
     try {
       const items = attendance.map((r) => ({ enrollment_id: r.enrollment_id, status: r.status }))
       await api.post('/attendance/bulk', { date: filters.date, items })
-      setMessage(`Asistencia del ${filters.date} guardada (${items.length} estudiantes).`)
+      setNotice(`Asistencia del ${formatDate(filters.date)} guardada (${items.length} estudiantes).`)
+      setModalOpen(false)
+      await load()
     } catch (err: unknown) {
       const ex = err as { response?: { data?: { detail?: string } } }
       setError(ex.response?.data?.detail ?? 'Error al guardar la asistencia')
     } finally {
-      setSaving(false)
+      setBusy(false)
     }
   }
 
-  const setFilter = (key: keyof typeof filters, value: string) =>
-    setFilters((f) => ({ ...f, [key]: value }))
+  async function confirmDelete() {
+    if (!pendingDelete) return
+    setDeleteBusy(true)
+    setDeleteError('')
+    try {
+      await api.delete(`/attendance/${pendingDelete.id}`)
+      setNotice(`Asistencia de ${studentLabel(pendingDelete.enrollment_id)} eliminada.`)
+      setPendingDelete(null)
+      await load()
+    } catch (err: unknown) {
+      const ex = err as { response?: { data?: { detail?: string } } }
+      setDeleteError(
+        ex.response?.data?.detail ??
+          'No se pudo eliminar. Verifica que el registro no tenga datos relacionados.',
+      )
+    } finally {
+      setDeleteBusy(false)
+    }
+  }
 
   const countStatus = (value: string) =>
     attendance.filter((r) => r.status === value).length
+
+  const courseLabel = [
+    programs.find((p) => String(p.id) === filters.program_id)?.name,
+    grades.find((g) => String(g.id) === filters.grade_id)?.name,
+    filters.section_id ? sections.find((s) => String(s.id) === filters.section_id)?.name : null,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+  const visibleRecords = records.slice(0, MAX_ROWS)
 
   return (
     <div className="module-page">
@@ -166,107 +344,172 @@ function AttendanceManagement() {
         description="Registra y consulta la asistencia diaria de los estudiantes por curso."
       />
 
+      {notice && <p className="ok">{notice}</p>}
+
       <div className="card form-grid">
-        <label>
-          Período
-          <select value={filters.period_id} onChange={(e) => setFilter('period_id', e.target.value)}>
-            {periods.map((p) => (
-              <option key={p.id} value={p.id}>{p.name}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Programa
-          <select value={filters.program_id} onChange={(e) => setFilter('program_id', e.target.value)}>
-            {programs.map((p) => (
-              <option key={p.id} value={p.id}>{p.name}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Grado
-          <select value={filters.grade_id} onChange={(e) => setFilter('grade_id', e.target.value)}>
-            {grades.map((g) => (
-              <option key={g.id} value={g.id}>{g.name}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Sección
-          <select value={filters.section_id} onChange={(e) => setFilter('section_id', e.target.value)}>
-            <option value="">Todas</option>
-            {sections.map((s) => (
-              <option key={s.id} value={s.id}>{s.name}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Fecha *
-          <input type="date" value={filters.date} onChange={(e) => setFilter('date', e.target.value)} />
-        </label>
+        <DependencyFields
+          filters={filters}
+          periods={periods}
+          programs={programs}
+          grades={grades}
+          sections={sections}
+          onChange={setFilter}
+        />
       </div>
 
-      {attendance.length > 0 && (
-        <div className="row" style={{ margin: '12px 0' }}>
-          <span className="chip">Presentes: <strong>{countStatus('presente')}</strong></span>
-          <span className="chip">Ausentes: <strong>{countStatus('ausente')}</strong></span>
-          <span className="chip">Tardanzas: <strong>{countStatus('tardanza')}</strong></span>
-          <span className="chip">Justificados: <strong>{countStatus('justificado')}</strong></span>
-        </div>
+      <div className="toolbar">
+        <h2>Asistencias registradas{courseLabel ? ` · ${courseLabel}` : ''}</h2>
+        {canEdit && (
+          <button className="btn btn-primary" onClick={openCreate}>
+            <Icon name="plus" size={16} /> Registrar asistencia
+          </button>
+        )}
+      </div>
+
+      {listError && <p className="error">{listError}</p>}
+
+      {visibleRecords.length === 0 && !listError && (
+        <p className="muted">Aún no hay asistencias registradas en el curso seleccionado.</p>
       )}
 
-      {attendance.length > 0 && (
-        <form onSubmit={handleSave}>
+      {visibleRecords.length > 0 && (
+        <div className="card panel">
           <table>
             <thead>
               <tr>
+                <th>Fecha</th>
                 <th>Estudiante</th>
+                <th>Matrícula</th>
                 <th>Estado</th>
+                {canEdit && <th></th>}
               </tr>
             </thead>
             <tbody>
-              {attendance.map((r) => {
-                const st = studentOf(r.student_id ?? 0)
-                return (
-                  <tr key={r.enrollment_id}>
+              {visibleRecords.map((r) => (
+                <tr key={r.id}>
+                  <td>{formatDate(r.date)}</td>
+                  <td>
+                    <strong>{studentLabel(r.enrollment_id)}</strong>
+                  </td>
+                  <td>#{r.enrollment_id}</td>
+                  <td>
+                    <span className={`attendance-status status-${r.status}`}>{statusLabel(r.status)}</span>
+                  </td>
+                  {canEdit && (
                     <td>
-                      <strong>{st ? `${st.last_name}, ${st.first_name}` : `#${r.enrollment_id}`}</strong>
+                      <div className="row-actions">
+                        <button
+                          className="btn-icon danger"
+                          onClick={() => {
+                            setDeleteError('')
+                            setPendingDelete(r)
+                          }}
+                          title="Eliminar"
+                        >
+                          <Icon name="trash" size={14} /> Eliminar
+                        </button>
+                      </div>
                     </td>
-                    <td>
-                      {canEdit ? (
-                        <select value={r.status} onChange={(e) => setStatus(r.enrollment_id, e.target.value)}>
-                          {STATUS_OPTIONS.map((o) => (
-                            <option key={o.value} value={o.value}>{o.label}</option>
-                          ))}
-                        </select>
-                      ) : (
-                        STATUS_OPTIONS.find((o) => o.value === r.status)?.label ?? r.status
-                      )}
-                    </td>
-                  </tr>
-                )
-              })}
+                  )}
+                </tr>
+              ))}
             </tbody>
           </table>
-          {canEdit && (
-            <>
-              {error && <p className="error">{error}</p>}
-              {message && <p className="ok">{message}</p>}
-              <div className="row" style={{ marginTop: 12 }}>
-                <button className="btn btn-primary" disabled={saving}>
-                  {saving ? 'Guardando…' : 'Guardar asistencia'}
-                </button>
-              </div>
-            </>
+          {records.length > MAX_ROWS && (
+            <p className="muted">Mostrando las {MAX_ROWS} asistencias más recientes de {records.length}.</p>
           )}
-        </form>
+        </div>
       )}
 
-      {attendance.length === 0 && (
-        <p className="muted">
-          No hay estudiantes matriculados en el curso seleccionado para esta fecha.
-        </p>
-      )}
+      {/* Modal de registro: la asistencia se crea (upsert) por sesión de clase */}
+      <Modal
+        open={modalOpen}
+        title="Registrar asistencia"
+        description={`Marca el estado de cada estudiante del ${formatDate(filters.date)}${courseLabel ? ` · ${courseLabel}` : ''}.`}
+        onClose={closeCreate}
+        size="lg"
+      >
+        <form onSubmit={handleCreate} className="form-grid">
+          <DependencyFields
+            filters={filters}
+            periods={periods}
+            programs={programs}
+            grades={grades}
+            sections={sections}
+            dateFull
+            onChange={setFilter}
+          />
+
+          {attendance.length > 0 ? (
+            <div className="full">
+              <div className="row" style={{ margin: '0 0 12px' }}>
+                <span className="chip">Presentes: <strong>{countStatus('presente')}</strong></span>
+                <span className="chip">Ausentes: <strong>{countStatus('ausente')}</strong></span>
+                <span className="chip">Tardanzas: <strong>{countStatus('tardanza')}</strong></span>
+                <span className="chip">Justificados: <strong>{countStatus('justificado')}</strong></span>
+              </div>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Estudiante</th>
+                    <th>Estado</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {attendance.map((r) => {
+                    const st = r.student_id !== undefined ? studentOf(r.student_id) : undefined
+                    return (
+                      <tr key={r.enrollment_id}>
+                        <td>
+                          <strong>{st ? `${st.last_name}, ${st.first_name}` : `#${r.enrollment_id}`}</strong>
+                        </td>
+                        <td>
+                          <select value={r.status} onChange={(e) => setStatus(r.enrollment_id, e.target.value)}>
+                            {STATUS_OPTIONS.map((o) => (
+                              <option key={o.value} value={o.value}>{o.label}</option>
+                            ))}
+                          </select>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="muted full">
+              No hay estudiantes matriculados en el curso seleccionado para esta fecha.
+            </p>
+          )}
+
+          {error && <p className="error full">{error}</p>}
+          <button className="btn btn-primary full" disabled={busy}>
+            {busy ? 'Guardando…' : 'Guardar asistencia'}
+          </button>
+        </form>
+      </Modal>
+
+      {/* Confirmación de borrado */}
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title="Eliminar asistencia"
+        message={
+          pendingDelete ? (
+            <>
+              ¿Eliminar la asistencia de <strong>{studentLabel(pendingDelete.enrollment_id)}</strong> del{' '}
+              <strong>{formatDate(pendingDelete.date)}</strong>? Esta acción no se puede deshacer.{' '}
+              No se eliminará si el registro tiene asistencias marcadas en una sesión que no te corresponde.
+            </>
+          ) : null
+        }
+        busy={deleteBusy}
+        error={deleteError}
+        onCancel={() => {
+          setPendingDelete(null)
+          setDeleteError('')
+        }}
+        onConfirm={confirmDelete}
+      />
     </div>
   )
 }

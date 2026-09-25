@@ -4,6 +4,8 @@ import { useAuth } from '../context/AuthContext'
 import { getRoleCode, hasAnyPermission, hasAdminRole } from '../lib/access'
 import Icon from '../components/Icon'
 import PageHeader from '../components/PageHeader'
+import Modal from '../components/Modal'
+import ConfirmDialog from '../components/ConfirmDialog'
 
 interface Period { id: number; name: string; is_active: boolean }
 interface Program { id: number; name: string }
@@ -76,6 +78,7 @@ export default function Notas() {
   return <GradeManagement />
 }
 
+/* ── Página de gestión: filtros + pestañas ───────────────────────── */
 function GradeManagement() {
   const { user } = useAuth()
   const isAdmin = hasAdminRole(user)
@@ -99,18 +102,8 @@ function GradeManagement() {
   })
   const [rows, setRows] = useState<GradeRow[]>([])
   const [saving, setSaving] = useState(false)
-  const [message, setMessage] = useState('')
+  const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
-
-  // Estado de la pestaña Evaluaciones
-  const [evalTypes, setEvalTypes] = useState<EvalType[]>([])
-  const [evalTypesDraft, setEvalTypesDraft] = useState<Record<number, string>>({})
-  const [newType, setNewType] = useState({ code: '', name: '', weight: '25' })
-  const [newEvalTypeId, setNewEvalTypeId] = useState('')
-  const [evaluations, setEvaluations] = useState<EvalRow[]>([])
-  const [subperiods, setSubperiods] = useState<SubperiodRow[]>([])
-  const [evalMsg, setEvalMsg] = useState('')
-  const [evalErr, setEvalErr] = useState('')
 
   useEffect(() => {
     api.get<Period[]>('/academic-periods').then((res) => {
@@ -215,7 +208,7 @@ function GradeManagement() {
   async function handleSave(e: FormEvent) {
     e.preventDefault()
     setSaving(true)
-    setMessage('')
+    setNotice('')
     setError('')
     const items = rows
       .filter((r) => r.subject_id > 0)
@@ -242,7 +235,7 @@ function GradeManagement() {
             : r
         }),
       )
-      setMessage(`Notas guardadas para ${items.length} estudiante(s).`)
+      setNotice(`Notas guardadas para ${items.length} estudiante(s).`)
     } catch (err: unknown) {
       const e = err as { response?: { data?: { detail?: string } } }
       setError(e.response?.data?.detail ?? 'Error al guardar las notas')
@@ -253,78 +246,6 @@ function GradeManagement() {
 
   const setFilter = (key: keyof typeof filters, value: string) =>
     setFilters((f) => ({ ...f, [key]: value }))
-
-  // ------------------------- Vista Evaluaciones ------------------------------
-
-  function loadEvaluaciones() {
-    if (!filters.period_id) return
-    const params: Record<string, string> = { period_id: filters.period_id }
-    if (filters.subject_id) params.subject_id = filters.subject_id
-    api
-      .get<EvalType[]>('/grades/evaluation-types')
-      .then((res) => {
-        setEvalTypes(res.data)
-        setNewEvalTypeId((cur) => (cur || String(res.data[0]?.id ?? '')))
-      })
-    api.get<EvalRow[]>('/grades/evaluations', { params }).then((res) => setEvaluations(res.data))
-    api.get<SubperiodRow[]>('/grades/subperiods', { params: { period_id: filters.period_id } }).then((res) => setSubperiods(res.data))
-  }
-
-  useEffect(() => {
-    if (tab === 'evaluaciones') loadEvaluaciones()
-  }, [tab, filters.period_id, filters.subject_id])
-
-  async function saveTypeWeight(t: EvalType) {
-    const value = Number(evalTypesDraft[t.id])
-    if (Number.isNaN(value)) return
-    const res = await api.put<EvalType>(`/grades/evaluation-types/${t.id}`, { weight: value })
-    setEvalTypes((ts) => ts.map((x) => (x.id === t.id ? res.data : x)))
-    setEvalTypesDraft((d) => ({ ...d, [t.id]: '' }))
-  }
-
-  async function addType(e: FormEvent) {
-    e.preventDefault()
-    setEvalErr('')
-    setEvalMsg('')
-    try {
-      await api.post('/grades/evaluation-types', {
-        code: newType.code,
-        name: newType.name,
-        weight: Number(newType.weight),
-      })
-      setNewType({ code: '', name: '', weight: '25' })
-      setEvalMsg('Tipo de evaluación creado.')
-      loadEvaluaciones()
-    } catch (err: unknown) {
-      const ex = err as { response?: { data?: { detail?: string } } }
-      setEvalErr(ex.response?.data?.detail ?? 'Error al crear el tipo')
-    }
-  }
-
-  async function addEvaluation(e: FormEvent) {
-    e.preventDefault()
-    if (!newEvalTypeId || !filters.subject_id) return
-    setEvalErr('')
-    setEvalMsg('')
-    try {
-      await api.post('/grades/evaluations', {
-        period_id: Number(filters.period_id),
-        subject_id: Number(filters.subject_id),
-        evaluation_type_id: Number(newEvalTypeId),
-      })
-      setEvalMsg('Evaluación creada para el curso.')
-      loadEvaluaciones()
-    } catch (err: unknown) {
-      const ex = err as { response?: { data?: { detail?: string } } }
-      setEvalErr(ex.response?.data?.detail ?? 'Error al crear la evaluación')
-    }
-  }
-
-  async function closeSubperiod(sp: SubperiodRow) {
-    if (!confirm(`¿Cerrar el subperíodo "${sp.name}"? Se congelarán sus notas.`)) return
-    await api.post(`/grades/subperiods/${sp.id}/close`)
-    loadEvaluaciones()
-  }
 
   return (
     <div className="module-page">
@@ -337,13 +258,13 @@ function GradeManagement() {
 
       <div className="tabs">
         <button
-          className={tab === 'notas' ? 'tab tab-active' : 'tab'}
+          className={tab === 'notas' ? 'active' : ''}
           onClick={() => setTab('notas')}
         >
           Notas
         </button>
         <button
-          className={tab === 'evaluaciones' ? 'tab tab-active' : 'tab'}
+          className={tab === 'evaluaciones' ? 'active' : ''}
           onClick={() => setTab('evaluaciones')}
         >
           Evaluaciones y pesos
@@ -395,9 +316,23 @@ function GradeManagement() {
       </div>
 
       {tab === 'notas' && (
-        <>
-          {rows.length > 0 && (
-            <form onSubmit={handleSave}>
+        <section className="panel">
+          <div className="toolbar">
+            <h2>Registro de notas</h2>
+            {canEdit && rows.length > 0 && (
+              <button
+                className="btn btn-primary"
+                type="submit"
+                form="registro-notas"
+                disabled={saving}
+              >
+                <Icon name="check" size={16} /> {saving ? 'Guardando…' : 'Guardar notas'}
+              </button>
+            )}
+          </div>
+
+          {rows.length > 0 ? (
+            <form id="registro-notas" onSubmit={handleSave}>
               <table>
                 <thead>
                   <tr>
@@ -462,185 +397,617 @@ function GradeManagement() {
               {canEdit && (
                 <>
                   {error && <p className="error">{error}</p>}
-                  {message && <p className="ok">{message}</p>}
-                  <div className="row" style={{ marginTop: 12 }}>
-                    <button className="btn btn-primary" disabled={saving}>
-                      {saving ? 'Guardando…' : 'Guardar notas'}
-                    </button>
-                  </div>
+                  {notice && <p className="ok">{notice}</p>}
                 </>
               )}
             </form>
-          )}
-
-          {rows.length === 0 && (
+          ) : (
             <p className="muted">
               No hay estudiantes matriculados en el curso seleccionado, o aún no
               hay materias para el programa.
             </p>
           )}
-        </>
+        </section>
       )}
 
       {tab === 'evaluaciones' && (
-        <>
-          {evalMsg && <p className="ok">{evalMsg}</p>}
-          {evalErr && <p className="error">{evalErr}</p>}
-
-          <div className="card">
-            <h2>Tipos de evaluación (pesos del promedio)</h2>
-            <table>
-              <thead>
-                <tr>
-                  <th>Código</th>
-                  <th>Nombre</th>
-                  <th>Peso %</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {evalTypes.map((t) => (
-                  <tr key={t.id}>
-                    <td><code>{t.code}</code></td>
-                    <td>{t.name}</td>
-                    <td>
-                      <input
-                        className="nota-input"
-                        type="number"
-                        min="0"
-                        max="100"
-                        step="5"
-                        value={evalTypesDraft[t.id] ?? String(t.weight)}
-                        disabled={!isAdmin}
-                        onChange={(e) =>
-                          setEvalTypesDraft((d) => ({ ...d, [t.id]: e.target.value }))
-                        }
-                      />
-                    </td>
-                    <td>
-                      {isAdmin && (evalTypesDraft[t.id] ?? String(t.weight)) !== String(t.weight) && (
-                        <button className="btn btn-ghost small-btn" onClick={() => saveTypeWeight(t)}>
-                          💾
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {isAdmin && (
-              <form className="row" onSubmit={addType} style={{ gap: 8, marginTop: 8 }}>
-                <input
-                  className="input"
-                  placeholder="codigo (p.ej. practica1)"
-                  value={newType.code}
-                  onChange={(e) => setNewType({ ...newType, code: e.target.value })}
-                  required
-                />
-                <input
-                  className="input"
-                  placeholder="Nombre"
-                  value={newType.name}
-                  onChange={(e) => setNewType({ ...newType, name: e.target.value })}
-                  required
-                />
-                <input
-                  className="input"
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={newType.weight}
-                  onChange={(e) => setNewType({ ...newType, weight: e.target.value })}
-                  required
-                />
-                <button className="btn btn-primary">Crear tipo</button>
-              </form>
-            )}
-          </div>
-
-          {filters.subject_id && (
-            <div className="card">
-              <h2>Evaluaciones del curso seleccionado</h2>
-              <table>
-                <thead>
-                  <tr>
-                    <th>Evaluación</th>
-                    <th>Tipo</th>
-                    <th>Peso %</th>
-                    <th>Subperíodo</th>
-                    <th>Notas</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {evaluations.map((ev) => (
-                    <tr key={ev.id}>
-                      <td>{ev.name}</td>
-                      <td><code>{ev.type_code}</code></td>
-                      <td>{ev.type_weight}</td>
-                      <td>
-                        {ev.subperiod_name || '—'}
-                        {ev.subperiod_closed && <span className="badge badge-danger">Cerrado</span>}
-                      </td>
-                      <td>{ev.notas_count}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {canEdit && (
-                <form className="row" onSubmit={addEvaluation} style={{ gap: 8, marginTop: 8 }}>
-                  <select
-                    className="input"
-                    value={newEvalTypeId}
-                    onChange={(e) => setNewEvalTypeId(e.target.value)}
-                  >
-                    {evalTypes.map((t) => (
-                      <option key={t.id} value={t.id}>{t.name} ({t.code})</option>
-                    ))}
-                  </select>
-                  <button className="btn btn-primary">Crear evaluación del curso</button>
-                </form>
-              )}
-            </div>
-          )}
-
-          <div className="card">
-            <h2>Subperíodos</h2>
-            <table>
-              <thead>
-                <tr>
-                  <th>Nombre</th>
-                  <th>Posición</th>
-                  <th>Estado</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {subperiods.map((sp) => (
-                  <tr key={sp.id}>
-                    <td>{sp.name}</td>
-                    <td>{sp.position}</td>
-                    <td>
-                      {sp.is_closed
-                        ? <span className="badge badge-danger">Cerrado</span>
-                        : sp.is_active
-                          ? <span className="badge">Activo</span>
-                          : <span className="badge">Abierto</span>}
-                    </td>
-                    <td>
-                      {isAdmin && !sp.is_closed && (
-                        <button className="btn btn-ghost" onClick={() => closeSubperiod(sp)}>
-                          Cerrar
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
+        <EvaluacionesTab
+          periodId={filters.period_id}
+          subjectId={filters.subject_id}
+          isAdmin={isAdmin}
+          canEdit={canEdit}
+        />
       )}
     </div>
+  )
+}
+
+/* ── Pestaña: evaluaciones, subperíodos y tipos ───────────────────── */
+function EvaluacionesTab({
+  periodId,
+  subjectId,
+  isAdmin,
+  canEdit,
+}: {
+  periodId: string
+  subjectId: string
+  isAdmin: boolean
+  canEdit: boolean
+}) {
+  const [evalTypes, setEvalTypes] = useState<EvalType[]>([])
+
+  function loadTypes() {
+    api.get<EvalType[]>('/grades/evaluation-types').then((res) => setEvalTypes(res.data))
+  }
+
+  useEffect(loadTypes, [])
+
+  return (
+    <>
+      <TiposEvaluacionSection isAdmin={isAdmin} types={evalTypes} onReload={loadTypes} />
+      <EvaluacionesCursoSection
+        periodId={periodId}
+        subjectId={subjectId}
+        types={evalTypes}
+        canEdit={canEdit}
+      />
+      <SubperiodosSection periodId={periodId} isAdmin={isAdmin} />
+    </>
+  )
+}
+
+/* ── Sección: tipos de evaluación (CRUD completo) ─────────────────── */
+const EMPTY_TYPE_FORM = { code: '', name: '', weight: '25', is_active: true }
+
+function TiposEvaluacionSection({
+  isAdmin,
+  types,
+  onReload,
+}: {
+  isAdmin: boolean
+  types: EvalType[]
+  onReload: () => void
+}) {
+  const [modal, setModal] = useState<{ mode: 'create' } | { mode: 'edit'; row: EvalType } | null>(null)
+  const [form, setForm] = useState(EMPTY_TYPE_FORM)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [pendingDelete, setPendingDelete] = useState<EvalType | null>(null)
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
+
+  function update(field: keyof typeof form, value: string | boolean) {
+    setForm((f) => ({ ...f, [field]: value }))
+  }
+
+  function openCreate() {
+    setForm(EMPTY_TYPE_FORM)
+    setError('')
+    setModal({ mode: 'create' })
+  }
+
+  function openEdit(row: EvalType) {
+    setForm({
+      code: row.code,
+      name: row.name,
+      weight: String(row.weight),
+      is_active: row.is_active,
+    })
+    setError('')
+    setModal({ mode: 'edit', row })
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault()
+    if (!modal) return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      if (modal.mode === 'edit') {
+        await api.put(`/grades/evaluation-types/${modal.row.id}`, {
+          name: form.name,
+          weight: Number(form.weight),
+          is_active: form.is_active,
+        })
+        setNotice(`Tipo de evaluación ${form.name} actualizado.`)
+      } else {
+        await api.post('/grades/evaluation-types', {
+          code: form.code,
+          name: form.name,
+          weight: Number(form.weight),
+        })
+        setNotice(`Tipo de evaluación ${form.name} creado.`)
+      }
+      setModal(null)
+      onReload()
+    } catch (err: unknown) {
+      const e = err as { response?: { data?: { detail?: string } } }
+      setError(e.response?.data?.detail ?? 'Error al guardar el tipo de evaluación')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function confirmDelete() {
+    if (!pendingDelete) return
+    setDeleteBusy(true)
+    setDeleteError('')
+    try {
+      await api.delete(`/grades/evaluation-types/${pendingDelete.id}`)
+      setNotice(`Tipo de evaluación ${pendingDelete.name} eliminado.`)
+      setPendingDelete(null)
+      onReload()
+    } catch (err: unknown) {
+      const e = err as { response?: { data?: { detail?: string } } }
+      setDeleteError(
+        e.response?.data?.detail ??
+          'No se pudo eliminar. Verifica que no tenga datos relacionados.',
+      )
+    } finally {
+      setDeleteBusy(false)
+    }
+  }
+
+  return (
+    <section className="panel">
+      {notice && <p className="ok">{notice}</p>}
+
+      <div className="toolbar">
+        <h2>Tipos de evaluación (pesos del promedio)</h2>
+        {isAdmin && (
+          <button className="btn btn-primary" onClick={openCreate}>
+            <Icon name="plus" size={16} /> Crear tipo
+          </button>
+        )}
+      </div>
+
+      {!isAdmin ? (
+        <p className="muted">Solo los administradores pueden gestionar los tipos de evaluación.</p>
+      ) : types.length === 0 ? (
+        <p className="muted">Aún no hay tipos de evaluación configurados.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Código</th>
+              <th>Nombre</th>
+              <th>Peso %</th>
+              <th>Estado</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {types.map((t) => (
+              <tr key={t.id}>
+                <td><code>{t.code}</code></td>
+                <td><strong>{t.name}</strong></td>
+                <td>{t.weight}</td>
+                <td>
+                  {t.is_active ? <span className="badge">Activo</span> : <span className="badge badge-warn">Inactivo</span>}
+                </td>
+                <td>
+                  <div className="row-actions">
+                    <button className="btn-icon" onClick={() => openEdit(t)} title="Editar">
+                      <Icon name="edit" size={14} /> Editar
+                    </button>
+                    <button className="btn-icon danger" onClick={() => setPendingDelete(t)} title="Eliminar">
+                      <Icon name="trash" size={14} /> Eliminar
+                    </button>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <Modal
+        open={modal !== null}
+        title={modal?.mode === 'edit' ? 'Editar tipo de evaluación' : 'Nuevo tipo de evaluación'}
+        description="Define el código, el nombre y el peso porcentual con el que participa en el promedio."
+        onClose={() => setModal(null)}
+      >
+        <form onSubmit={handleSubmit} className="form-grid">
+          <label className="full">
+            Código *
+            <input
+              placeholder="Ej.: practica1 (solo minúsculas, números y guion bajo)"
+              value={form.code}
+              onChange={(e) => update('code', e.target.value)}
+              disabled={modal?.mode === 'edit'}
+              required
+            />
+          </label>
+          <label className="full">
+            Nombre *
+            <input
+              placeholder="Ej.: Práctica 1"
+              value={form.name}
+              onChange={(e) => update('name', e.target.value)}
+              required
+            />
+          </label>
+          <label>
+            Peso porcentual *
+            <input
+              type="number"
+              min="0"
+              max="100"
+              step="5"
+              value={form.weight}
+              onChange={(e) => update('weight', e.target.value)}
+              required
+            />
+          </label>
+          {modal?.mode === 'edit' && (
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={form.is_active}
+                onChange={(e) => update('is_active', e.target.checked)}
+              />
+              Tipo activo
+            </label>
+          )}
+          {error && <p className="error full">{error}</p>}
+          <button className="btn btn-primary full" disabled={busy}>
+            {busy
+              ? 'Guardando…'
+              : modal?.mode === 'edit'
+                ? 'Guardar cambios'
+                : 'Crear tipo de evaluación'}
+          </button>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title="Eliminar tipo de evaluación"
+        message={
+          pendingDelete ? (
+            <>
+              ¿Seguro de eliminar el tipo <strong>{pendingDelete.name}</strong> ({pendingDelete.code})?{' '}
+              No se eliminará si ya tiene evaluaciones o notas registradas.
+            </>
+          ) : null
+        }
+        busy={deleteBusy}
+        error={deleteError}
+        onCancel={() => {
+          setPendingDelete(null)
+          setDeleteError('')
+        }}
+        onConfirm={confirmDelete}
+      />
+    </section>
+  )
+}
+
+/* ── Sección: evaluaciones del curso (solo crear) ─────────────────── */
+function EvaluacionesCursoSection({
+  periodId,
+  subjectId,
+  types,
+  canEdit,
+}: {
+  periodId: string
+  subjectId: string
+  types: EvalType[]
+  canEdit: boolean
+}) {
+  const [items, setItems] = useState<EvalRow[]>([])
+  const [modal, setModal] = useState(false)
+  const [typeId, setTypeId] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  function load() {
+    if (!periodId) {
+      setItems([])
+      return
+    }
+    const params: Record<string, string> = { period_id: periodId }
+    if (subjectId) params.subject_id = subjectId
+    api.get<EvalRow[]>('/grades/evaluations', { params }).then((res) => setItems(res.data))
+  }
+
+  useEffect(load, [periodId, subjectId])
+
+  function openCreate() {
+    setTypeId(types[0] ? String(types[0].id) : '')
+    setError('')
+    setModal(true)
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault()
+    if (!subjectId || !typeId) return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      await api.post('/grades/evaluations', {
+        period_id: Number(periodId),
+        subject_id: Number(subjectId),
+        evaluation_type_id: Number(typeId),
+      })
+      setNotice('Evaluación creada para el curso seleccionado.')
+      setModal(false)
+      load()
+    } catch (err: unknown) {
+      const e = err as { response?: { data?: { detail?: string } } }
+      setError(e.response?.data?.detail ?? 'Error al crear la evaluación')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section className="panel">
+      {notice && <p className="ok">{notice}</p>}
+
+      <div className="toolbar">
+        <h2>Evaluaciones del curso seleccionado</h2>
+        {canEdit && subjectId && (
+          <button className="btn btn-primary" onClick={openCreate}>
+            <Icon name="plus" size={16} /> Crear evaluación
+          </button>
+        )}
+      </div>
+
+      {!subjectId ? (
+        <p className="muted">Selecciona una materia en los filtros para ver sus evaluaciones.</p>
+      ) : items.length === 0 ? (
+        <p className="muted">Aún no hay evaluaciones creadas para este curso.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Evaluación</th>
+              <th>Tipo</th>
+              <th>Peso %</th>
+              <th>Subperíodo</th>
+              <th>Notas</th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((ev) => (
+              <tr key={ev.id}>
+                <td><strong>{ev.name}</strong></td>
+                <td><code>{ev.type_code}</code></td>
+                <td>{ev.type_weight}</td>
+                <td>
+                  {ev.subperiod_name || '—'}
+                  {ev.subperiod_closed && <span className="badge badge-danger"> Cerrado</span>}
+                </td>
+                <td>{ev.notas_count}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <Modal
+        open={modal}
+        title="Nueva evaluación del curso"
+        description={`Se creará en el período ${periodId} para la materia seleccionada.`}
+        onClose={() => setModal(false)}
+      >
+        <form onSubmit={handleSubmit} className="form-grid">
+          <label className="full">
+            Tipo de evaluación *
+            <select value={typeId} onChange={(e) => setTypeId(e.target.value)} required>
+              {types.map((t) => (
+                <option key={t.id} value={t.id}>{t.name} ({t.code})</option>
+              ))}
+            </select>
+          </label>
+          {error && <p className="error full">{error}</p>}
+          <button className="btn btn-primary full" disabled={busy || types.length === 0}>
+            {busy ? 'Guardando…' : 'Crear evaluación'}
+          </button>
+        </form>
+      </Modal>
+    </section>
+  )
+}
+
+/* ── Sección: subperíodos (solo crear) ────────────────────────────── */
+const EMPTY_SUBPERIOD_FORM = { name: '', position: '1' }
+
+function SubperiodosSection({ periodId, isAdmin }: { periodId: string; isAdmin: boolean }) {
+  const [items, setItems] = useState<SubperiodRow[]>([])
+  const [modal, setModal] = useState(false)
+  const [form, setForm] = useState(EMPTY_SUBPERIOD_FORM)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [closing, setClosing] = useState<SubperiodRow | null>(null)
+  const [closeBusy, setCloseBusy] = useState(false)
+  const [closeError, setCloseError] = useState('')
+
+  function load() {
+    if (!periodId) {
+      setItems([])
+      return
+    }
+    api
+      .get<SubperiodRow[]>('/grades/subperiods', { params: { period_id: periodId } })
+      .then((res) => setItems(res.data))
+  }
+
+  useEffect(load, [periodId])
+
+  function openCreate() {
+    setForm({ name: '', position: String(items.length + 1) })
+    setError('')
+    setModal(true)
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault()
+    if (!periodId) return
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      await api.post('/grades/subperiods', {
+        period_id: Number(periodId),
+        name: form.name,
+        position: Number(form.position),
+      })
+      setNotice(`Subperíodo ${form.name} creado.`)
+      setModal(false)
+      load()
+    } catch (err: unknown) {
+      const e = err as { response?: { data?: { detail?: string } } }
+      setError(e.response?.data?.detail ?? 'Error al crear el subperíodo')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function confirmClose() {
+    if (!closing) return
+    setCloseBusy(true)
+    setCloseError('')
+    try {
+      const res = await api.post<{ detail: string }>(`/grades/subperiods/${closing.id}/close`)
+      setNotice(res.data.detail)
+      setClosing(null)
+      load()
+    } catch (err: unknown) {
+      const e = err as { response?: { data?: { detail?: string } } }
+      setCloseError(e.response?.data?.detail ?? 'No se pudo cerrar el subperíodo')
+    } finally {
+      setCloseBusy(false)
+    }
+  }
+
+  return (
+    <section className="panel">
+      {notice && <p className="ok">{notice}</p>}
+
+      <div className="toolbar">
+        <h2>Subperíodos del período</h2>
+        {isAdmin && periodId && (
+          <button className="btn btn-primary" onClick={openCreate}>
+            <Icon name="plus" size={16} /> Crear subperíodo
+          </button>
+        )}
+      </div>
+
+      {items.length === 0 ? (
+        <p className="muted">Aún no hay subperíodos para el período seleccionado.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Nombre</th>
+              <th>Posición</th>
+              <th>Estado</th>
+              {isAdmin && <th></th>}
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((sp) => (
+              <tr key={sp.id}>
+                <td><strong>{sp.name}</strong></td>
+                <td>{sp.position}</td>
+                <td>
+                  {sp.is_closed ? (
+                    <span className="badge badge-danger">Cerrado</span>
+                  ) : sp.is_active ? (
+                    <span className="badge">Activo</span>
+                  ) : (
+                    <span className="badge">Abierto</span>
+                  )}
+                </td>
+                {isAdmin && (
+                  <td>
+                    <div className="row-actions">
+                      {!sp.is_closed && (
+                        <button
+                          className="btn-icon"
+                          onClick={() => {
+                            setCloseError('')
+                            setClosing(sp)
+                          }}
+                          title="Cerrar"
+                        >
+                          <Icon name="close" size={14} /> Cerrar
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <Modal
+        open={modal}
+        title="Nuevo subperíodo"
+        description="Los subperíodos ordenan las evaluaciones dentro de un período académico."
+        onClose={() => setModal(false)}
+      >
+        <form onSubmit={handleSubmit} className="form-grid">
+          <label className="full">
+            Nombre *
+            <input
+              placeholder="Ej.: Primer bimestre"
+              value={form.name}
+              onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+              required
+            />
+          </label>
+          <label>
+            Posición *
+            <input
+              type="number"
+              min="1"
+              step="1"
+              value={form.position}
+              onChange={(e) => setForm((f) => ({ ...f, position: e.target.value }))}
+              required
+            />
+          </label>
+          {error && <p className="error full">{error}</p>}
+          <button className="btn btn-primary full" disabled={busy}>
+            {busy ? 'Guardando…' : 'Crear subperíodo'}
+          </button>
+        </form>
+      </Modal>
+
+      <Modal
+        open={closing !== null}
+        title="Cerrar subperíodo"
+        description="Al cerrar un subperíodo sus notas quedan congeladas."
+        onClose={closeBusy ? () => undefined : () => setClosing(null)}
+        size="sm"
+        footer={
+          <>
+            <button className="btn" onClick={() => setClosing(null)} disabled={closeBusy}>
+              Cancelar
+            </button>
+            <button className="btn btn-danger" onClick={confirmClose} disabled={closeBusy}>
+              {closeBusy ? 'Cerrando…' : 'Cerrar subperíodo'}
+            </button>
+          </>
+        }
+      >
+        <div className="modal-message">
+          ¿Seguro de cerrar el subperíodo <strong>{closing?.name}</strong>? Las notas ya
+          registradas quedarán congeladas y no podrán modificarse.
+        </div>
+        {closeError && <p className="error">{closeError}</p>}
+      </Modal>
+    </section>
   )
 }
 
