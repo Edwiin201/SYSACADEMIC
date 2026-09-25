@@ -9,7 +9,7 @@ interface Period { id: number; name: string; is_active: boolean }
 interface Program { id: number; name: string }
 interface Grade { id: number; program_id: number; name: string }
 interface Section { id: number; grade_id: number; name: string }
-interface Student { id: number; first_name: string; last_name: string }
+interface Student { id: number; user_id: number | null; first_name: string; last_name: string }
 interface Enrollment {
   id: number
   student_id: number
@@ -23,6 +23,12 @@ interface AttendanceRow {
   enrollment_id: number
   student_id?: number
   status: string
+}
+
+interface Ward {
+  id: number
+  first_name: string
+  last_name: string
 }
 
 const STATUS_OPTIONS = [
@@ -268,27 +274,43 @@ function AttendanceManagement() {
 interface PersonalAttendanceRow extends AttendanceRow { date: string }
 
 function PersonalAttendance({ isGuardian }: { isGuardian: boolean }) {
+  const { user } = useAuth()
+  const [wards, setWards] = useState<Ward[]>([])
   const [students, setStudents] = useState<Student[]>([])
   const [enrollments, setEnrollments] = useState<Enrollment[]>([])
   const [records, setRecords] = useState<PersonalAttendanceRow[]>([])
+  const [periods, setPeriods] = useState<Period[]>([])
   const [selectedStudent, setSelectedStudent] = useState('')
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
+    const loadWards = isGuardian
+      ? api.get<Ward[]>('/people/my-wards').then((res) => res.data)
+      : Promise.resolve<Ward[]>([])
     Promise.all([
+      loadWards,
       api.get<Student[]>('/students'),
       api.get<Enrollment[]>('/students/enrollments/list'),
       api.get<PersonalAttendanceRow[]>('/attendance'),
-    ]).then(([studentResponse, enrollmentResponse, attendanceResponse]) => {
+      api.get<Period[]>('/academic-periods'),
+    ]).then(([wardList, studentResponse, enrollmentResponse, attendanceResponse, periodResponse]) => {
+      setWards(wardList)
       setStudents(studentResponse.data)
       setEnrollments(enrollmentResponse.data)
       setRecords(attendanceResponse.data)
-      if (studentResponse.data[0]) setSelectedStudent(String(studentResponse.data[0].id))
+      setPeriods(periodResponse.data)
+      const candidateIds = isGuardian
+        ? wardList.map((w) => w.id)
+        : studentResponse.data.filter((s) => s.user_id === user?.id).map((s) => s.id)
+      if (candidateIds[0]) setSelectedStudent(String(candidateIds[0]))
     }).finally(() => setLoading(false))
-  }, [])
+  }, [isGuardian, user?.id])
 
+  // Prefiere la matrícula activa del período vigente; si no existe, cualquiera activa.
+  const activePeriod = periods.find((p) => p.is_active)
   const student = students.find((item) => item.id === Number(selectedStudent))
-  const enrollment = enrollments.find((item) => item.student_id === student?.id)
+  const enrollment = enrollments.find((item) => item.student_id === student?.id && item.status === 'activo' && (!activePeriod || item.period_id === activePeriod.id))
+    ?? enrollments.find((item) => item.student_id === student?.id && item.status === 'activo')
   const attendance = records.filter((item) => item.enrollment_id === enrollment?.id)
   const count = (status: string) => attendance.filter((item) => item.status === status).length
   const rate = attendance.length ? Math.round((count('presente') + count('justificado')) / attendance.length * 100) : 0
@@ -296,7 +318,7 @@ function PersonalAttendance({ isGuardian }: { isGuardian: boolean }) {
   if (loading) return <div className="center">Cargando asistencia…</div>
   return <div className="personal-page">
     <div className="page-heading"><div><span className="eyebrow">Seguimiento personal</span><h1>{isGuardian ? 'Asistencia de mis representados' : 'Mi asistencia'}</h1><p>El historial está limitado a la cuenta autenticada.</p></div><span className="privacy-badge"><Icon name="shield" size={17}/> Vista protegida</span></div>
-    {students.length > 1 && <section className="dashboard-filters ward-filter"><div><Icon name="students"/><span><strong>Seleccionar estudiante</strong><small>Solo aparecen tus representados vinculados</small></span></div><label>Estudiante<select value={selectedStudent} onChange={(event) => setSelectedStudent(event.target.value)}>{students.map((item) => <option key={item.id} value={item.id}>{item.first_name} {item.last_name}</option>)}</select></label></section>}
+    {isGuardian && wards.length > 1 && <section className="dashboard-filters ward-filter"><div><Icon name="students"/><span><strong>Seleccionar estudiante</strong><small>Solo aparecen tus representados vinculados</small></span></div><label>Estudiante<select value={selectedStudent} onChange={(event) => setSelectedStudent(event.target.value)}>{wards.map((item) => <option key={item.id} value={item.id}>{item.first_name} {item.last_name}</option>)}</select></label></section>}
     {!student || !enrollment ? <section className="access-denied"><span><Icon name="attendance" size={30}/></span><h1>Sin matrícula vinculada</h1><p>Solicita al administrador que revise la vinculación de esta cuenta.</p></section> : <>
       <section className="student-profile-strip"><span className="avatar student-avatar">{student.first_name[0]}{student.last_name[0]}</span><div><small>Historial de asistencia</small><strong>{student.first_name} {student.last_name}</strong><span>Matrícula #{enrollment.id}</span></div><span className="status-chip"><i/> {rate}% asistencia</span></section>
       <section className="stats-grid learner-stats"><article className="stat-card"><span className="stat-icon tone-green"><Icon name="check"/></span><div><small>Presentes</small><strong>{count('presente')}</strong><span>Registros confirmados</span></div></article><article className="stat-card"><span className="stat-icon tone-amber"><Icon name="calendar"/></span><div><small>Tardanzas</small><strong>{count('tardanza')}</strong><span>Durante el periodo</span></div></article><article className="stat-card"><span className="stat-icon tone-blue"><Icon name="attendance"/></span><div><small>Justificadas</small><strong>{count('justificado')}</strong><span>Ausencias justificadas</span></div></article><article className="stat-card"><span className="stat-icon tone-violet"><Icon name="grades"/></span><div><small>Total de sesiones</small><strong>{attendance.length}</strong><span>Clases registradas</span></div></article></section>

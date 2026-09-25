@@ -10,7 +10,7 @@ interface Program { id: number; name: string }
 interface Grade { id: number; program_id: number; name: string }
 interface Section { id: number; grade_id: number; name: string }
 interface Subject { id: number; name: string; code: string | null }
-interface Student { id: number; first_name: string; last_name: string; document_number: string }
+interface Student { id: number; user_id: number | null; first_name: string; last_name: string; document_number: string }
 interface Enrollment {
   id: number
   student_id: number
@@ -57,6 +57,12 @@ interface SubperiodRow {
   position: number
   is_active: boolean
   is_closed: boolean
+}
+
+interface Ward {
+  id: number
+  first_name: string
+  last_name: string
 }
 
 type Tab = 'notas' | 'evaluaciones'
@@ -639,27 +645,43 @@ function GradeManagement() {
 }
 
 function PersonalGrades({ isGuardian }: { isGuardian: boolean }) {
+  const { user } = useAuth()
+  const [wards, setWards] = useState<Ward[]>([])
   const [students, setStudents] = useState<Student[]>([])
   const [enrollments, setEnrollments] = useState<Enrollment[]>([])
   const [subjects, setSubjects] = useState<Subject[]>([])
+  const [periods, setPeriods] = useState<Period[]>([])
   const [rows, setRows] = useState<GradeRow[]>([])
   const [selectedStudent, setSelectedStudent] = useState('')
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
+    const loadWards = isGuardian
+      ? api.get<Ward[]>('/people/my-wards').then((res) => res.data)
+      : Promise.resolve<Ward[]>([])
     Promise.all([
+      loadWards,
       api.get<Student[]>('/students'),
       api.get<Enrollment[]>('/students/enrollments/list'),
       api.get<Subject[]>('/academic/subjects'),
-    ]).then(([studentResponse, enrollmentResponse, subjectResponse]) => {
+      api.get<Period[]>('/academic-periods'),
+    ]).then(([wardList, studentResponse, enrollmentResponse, subjectResponse, periodResponse]) => {
+      setWards(wardList)
       setStudents(studentResponse.data)
       setEnrollments(enrollmentResponse.data)
       setSubjects(subjectResponse.data)
-      if (studentResponse.data[0]) setSelectedStudent(String(studentResponse.data[0].id))
+      setPeriods(periodResponse.data)
+      const candidateIds = isGuardian
+        ? wardList.map((w) => w.id)
+        : studentResponse.data.filter((s) => s.user_id === user?.id).map((s) => s.id)
+      if (candidateIds[0]) setSelectedStudent(String(candidateIds[0]))
     }).finally(() => setLoading(false))
-  }, [])
+  }, [isGuardian, user?.id])
 
-  const enrollment = enrollments.find((item) => item.student_id === Number(selectedStudent))
+  // Prefiere la matrícula activa del período vigente; si no existe, cualquiera activa.
+  const activePeriod = periods.find((p) => p.is_active)
+  const enrollment = enrollments.find((item) => item.student_id === Number(selectedStudent) && item.status === 'activo' && (!activePeriod || item.period_id === activePeriod.id))
+    ?? enrollments.find((item) => item.student_id === Number(selectedStudent) && item.status === 'activo')
   useEffect(() => {
     if (!enrollment) { setRows([]); return }
     api.get<GradeRow[]>('/grades', { params: { enrollment_id: enrollment.id } })
@@ -674,7 +696,7 @@ function PersonalGrades({ isGuardian }: { isGuardian: boolean }) {
   if (loading) return <div className="center">Cargando información académica…</div>
   return <div className="personal-page">
     <div className="page-heading"><div><span className="eyebrow">Consulta académica</span><h1>{isGuardian ? 'Notas de mis representados' : 'Mis calificaciones'}</h1><p>Información privada disponible únicamente para esta cuenta.</p></div><span className="privacy-badge"><Icon name="shield" size={17}/> Vista protegida</span></div>
-    {students.length > 1 && <section className="dashboard-filters ward-filter"><div><Icon name="students"/><span><strong>Seleccionar estudiante</strong><small>Solo aparecen tus representados vinculados</small></span></div><label>Estudiante<select value={selectedStudent} onChange={(event) => setSelectedStudent(event.target.value)}>{students.map((item) => <option key={item.id} value={item.id}>{item.first_name} {item.last_name}</option>)}</select></label></section>}
+    {isGuardian && wards.length > 1 && <section className="dashboard-filters ward-filter"><div><Icon name="students"/><span><strong>Seleccionar estudiante</strong><small>Solo aparecen tus representados vinculados</small></span></div><label>Estudiante<select value={selectedStudent} onChange={(event) => setSelectedStudent(event.target.value)}>{wards.map((item) => <option key={item.id} value={item.id}>{item.first_name} {item.last_name}</option>)}</select></label></section>}
     {!student || !enrollment ? <section className="access-denied"><span><Icon name="grades" size={30}/></span><h1>Sin matrícula vinculada</h1><p>Solicita al administrador que vincule correctamente la cuenta.</p></section> : <>
       <section className="student-profile-strip"><span className="avatar student-avatar">{student.first_name[0]}{student.last_name[0]}</span><div><small>Expediente personal</small><strong>{student.first_name} {student.last_name}</strong><span>Matrícula #{enrollment.id}</span></div><span className="status-chip"><i/> {enrollment.status}</span></section>
       <section className="stats-grid learner-stats"><article className="stat-card"><span className="stat-icon tone-blue"><Icon name="grades"/></span><div><small>Promedio general</small><strong>{average}</strong><span>Escala institucional</span></div></article><article className="stat-card"><span className="stat-icon tone-green"><Icon name="check"/></span><div><small>Cursos aprobados</small><strong>{passed}</strong><span>De {rows.length} evaluados</span></div></article><article className="stat-card"><span className="stat-icon tone-violet"><Icon name="book"/></span><div><small>Cursos con notas</small><strong>{rows.length}</strong><span>Periodo actual</span></div></article></section>
