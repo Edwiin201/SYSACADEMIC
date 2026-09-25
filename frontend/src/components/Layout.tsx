@@ -1,28 +1,16 @@
 import { useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
-import { getRoleCode, hasAnyPermission, ROLE_META } from '../lib/access'
+import { getRoleCode, ROLE_META } from '../lib/access'
 import { getInstitutionType, INSTITUCION_META } from '../lib/institution'
+import { visibleModules } from '../lib/modules'
 import Icon from './Icon'
-
-const MODULES = [
-  { to: '/', label: 'Resumen', icon: 'home' as const, end: true, permissions: [] },
-  { to: '/institucion', label: 'Institución', icon: 'building' as const, permissions: ['instituciones:editar', 'instituciones:supervisar'] },
-  { to: '/academico', label: 'Gestión académica', icon: 'book' as const, permissions: ['periodos:gestionar', 'cursos:gestionar', 'salones:gestionar'] },
-  { to: '/docentes', label: 'Docentes', icon: 'teacher' as const, permissions: ['docentes:gestionar'] },
-  { to: '/estudiantes', label: 'Estudiantes', icon: 'students' as const, permissions: ['estudiantes:gestionar', 'matriculas:gestionar'] },
-  { to: '/notas', label: 'Notas', icon: 'grades' as const, permissions: ['notas:consultar', 'notas:registrar'] },
-  { to: '/asistencia', label: 'Asistencia', icon: 'attendance' as const, permissions: ['asistencia:consultar', 'asistencia:registrar'] },
-  { to: '/horarios', label: 'Horarios', icon: 'calendar' as const, permissions: ['horarios:gestionar'] },
-  { to: '/pagos', label: 'Pagos y cobros', icon: 'payments' as const, permissions: ['finanzas:gestionar'] },
-  { to: '/usuarios', label: 'Usuarios y roles', icon: 'users' as const, permissions: ['usuarios:gestionar'] },
-]
 
 export default function Layout() {
   const { user, logout, institution } = useAuth()
   const location = useLocation()
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const visible = MODULES.filter((module) => hasAnyPermission(user, module.permissions))
+  const visible = visibleModules(user)
   const roleCode = getRoleCode(user)
   const tipo = getInstitutionType(institution)
   const tipoMeta = tipo ? INSTITUCION_META[tipo] : null

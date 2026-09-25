@@ -3,8 +3,9 @@ import type React from 'react'
 import { Link } from 'react-router-dom'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
-import { getRoleCode, hasAnyPermission, ROLE_META } from '../lib/access'
+import { getRoleCode, ROLE_META } from '../lib/access'
 import { getInstitutionType, INSTITUCION_META, themeFor, type InstitutionInfo } from '../lib/institution'
+import { visibleModules, type ModuleDef } from '../lib/modules'
 import Icon from '../components/Icon'
 import AcademicCalendar from '../components/AcademicCalendar'
 
@@ -30,17 +31,6 @@ interface DashboardData {
 
 const emptyData: DashboardData = { periods: [], programs: [], grades: [], students: [], enrollments: [], teachers: [], subjects: [], salons: [], schedules: [], notes: [], attendance: [], wards: [], institution: null, scaleMax: 20 }
 const DAYS = ['lunes', 'martes', 'miercoles', 'jueves', 'viernes']
-const MODULES = [
-  { to: '/institucion', icon: 'building' as const, title: 'Institución', desc: 'Periodos, escalas y configuración.', tone: 'violet', permissions: ['instituciones:editar', 'instituciones:supervisar'] },
-  { to: '/academico', icon: 'book' as const, title: 'Gestión académica', desc: 'Programas, grados y materias.', tone: 'blue', permissions: ['periodos:gestionar', 'cursos:gestionar', 'salones:gestionar'] },
-  { to: '/estudiantes', icon: 'students' as const, title: 'Estudiantes', desc: 'Matrículas y expedientes.', tone: 'cyan', permissions: ['estudiantes:gestionar', 'matriculas:gestionar'] },
-  { to: '/notas', icon: 'grades' as const, title: 'Notas', desc: 'Evaluaciones y promedios.', tone: 'amber', permissions: ['notas:consultar', 'notas:registrar'] },
-  { to: '/asistencia', icon: 'attendance' as const, title: 'Asistencia', desc: 'Control diario por clase.', tone: 'green', permissions: ['asistencia:consultar', 'asistencia:registrar'] },
-  { to: '/horarios', icon: 'calendar' as const, title: 'Horarios', desc: 'Clases, aulas y docentes.', tone: 'pink', permissions: ['horarios:gestionar'] },
-  { to: '/pagos', icon: 'payments' as const, title: 'Pagos y cobros', desc: 'Cartera y movimientos.', tone: 'indigo', permissions: ['finanzas:gestionar'] },
-  { to: '/usuarios', icon: 'users' as const, title: 'Usuarios y roles', desc: 'Accesos y permisos.', tone: 'slate', permissions: ['usuarios:gestionar'] },
-]
-
 async function safeGet<T>(path: string): Promise<T[]> {
   try { return (await api.get<T[]>(path)).data } catch { return [] }
 }
@@ -106,7 +96,7 @@ function AdminView({ data }: { data: DashboardData }) {
   const visibleNotes = data.notes.filter((item) => enrollmentIds.has(item.enrollment_id))
   const graded = visibleNotes.filter((item) => item.average !== null)
   const passRate = graded.length ? Math.round(graded.filter((item) => item.passed).length / graded.length * 100) : 0
-  const visibleModules = MODULES.filter((module) => hasAnyPermission(user, module.permissions))
+  const visibleModuleDefs = visibleModules(user).filter((module) => module.to !== '/')
 
   return <div className={`dashboard-page theme-${tipo}`}>
     <PageHero title="Resumen de tu institución" subtitle="Indicadores académicos actualizados desde los registros de esta institución." badge="Administrador institucional" institution={data.institution} />
@@ -125,7 +115,7 @@ function AdminView({ data }: { data: DashboardData }) {
     <section className="insight-grid"><article className="analytics-card"><CardTitle title="Asistencia registrada" subtitle="Estados del período y grupo seleccionados"/><StatusBars attendance={visibleAttendance}/></article><article className="analytics-card"><CardTitle title="Rendimiento académico" subtitle="Cursos con promedio registrado"/><div className="insight-number"><strong>{graded.length ? `${passRate}%` : '—'}</strong><span>{graded.length ? `${graded.filter((item) => item.passed).length} de ${graded.length} promedios aprobados` : 'Aún no hay notas para este filtro'}</span></div><div className="insight-track"><i style={{ width: `${passRate}%` }}/></div></article></section>
     <AcademicCalendar schedules={visibleSchedules} attendance={visibleAttendance} subjects={data.subjects} title="Calendario institucional" periodStart={data.periods.find((item) => item.id === periodId)?.start_date} periodEnd={data.periods.find((item) => item.id === periodId)?.end_date} />
     <div className="section-heading"><div><span className="eyebrow">Gestión diaria</span><h2>Módulos del sistema</h2></div><span className="section-hint">Accesos según tus permisos</span></div>
-    <ModuleGrid modules={visibleModules}/>
+    <ModuleGrid modules={visibleModuleDefs}/>
     <ScheduleTable schedules={visibleSchedules.slice(0, 6)} subjects={data.subjects} grades={data.grades}/>
   </div>
 }
@@ -134,7 +124,7 @@ function SuperAdminView({ data }: { data: DashboardData }) {
   const { user } = useAuth()
   const activeEnrollments = data.enrollments.filter((enrollment) => enrollment.status === 'activo')
   const activePeriod = data.periods.find((period) => period.is_active)
-  const allModules = MODULES.filter((module) => hasAnyPermission(user, module.permissions))
+  const allModules = visibleModules(user).filter((module) => module.to !== '/')
 
   return <div className="dashboard-page theme-superadmin">
     <PageHero title="Consola global de superadministración" subtitle="Control total de la plataforma: todos los módulos disponibles sin restricciones de rol." badge="Superadministrador" institution={data.institution} global />
@@ -225,7 +215,7 @@ function SubjectBars({ notes, subjects, maxScore }: { notes: GradeNote[]; subjec
 }
 function HorizontalBars({ data }: { data: { label: string; value: number }[] }) { const max = Math.max(...data.map((item) => item.value), 1); return <div className="horizontal-bars">{data.length ? data.map((item) => <div key={item.label}><span>{item.label}</span><div><i style={{ width: `${item.value / max * 100}%` }}/></div><strong>{item.value}</strong></div>) : <EmptyInline/>}</div> }
 function MiniColumns({ data }: { data: { label: string; value: number }[] }) { const max = Math.max(...data.map((item) => item.value), 1); return <div className="mini-columns">{data.map((item) => <div key={item.label}><strong>{item.value}</strong><span><i style={{ height: `${item.value ? Math.max(item.value / max * 100, 7) : 0}%` }}/></span><small>{item.label}</small></div>)}</div> }
-function ModuleGrid({ modules }: { modules: typeof MODULES }) { return <section className="module-grid">{modules.map((module) => <Link key={module.to} to={module.to} className="module-card"><span className={`module-icon tone-${module.tone}`}><Icon name={module.icon} size={23}/></span><div><h3>{module.title}</h3><p>{module.desc}</p></div><span className="module-arrow"><Icon name="arrow" size={17}/></span></Link>)}</section> }
+function ModuleGrid({ modules }: { modules: ModuleDef[] }) { return <section className="module-grid">{modules.map((module) => <Link key={module.to} to={module.to} className="module-card"><span className={`module-icon tone-${module.tone}`}><Icon name={module.icon} size={23}/></span><div><h3>{module.label}</h3><p>{module.desc}</p></div><span className="module-arrow"><Icon name="arrow" size={17}/></span></Link>)}</section> }
 function ScheduleTable({ schedules, subjects, grades }: { schedules: Schedule[]; subjects: Subject[]; grades: GradeLevel[] }) { return <section className="analytics-card schedule-panel"><CardTitle title="Horario habitual" subtitle="Días, franjas y espacios asignados"/>{schedules.length ? <div className="responsive-table"><table><thead><tr><th>Día</th><th>Hora</th><th>Curso</th><th>Grado</th><th>Docente</th><th>Aula</th></tr></thead><tbody>{schedules.map((schedule) => <tr key={schedule.id}><td><span className="day-pill">{schedule.day_of_week}</span></td><td>{schedule.start_time.slice(0,5)} – {schedule.end_time.slice(0,5)}</td><td><strong>{subjects.find((item) => item.id === schedule.subject_id)?.name ?? 'Curso'}</strong></td><td>{grades.find((item) => item.id === schedule.grade_id)?.name ?? '—'}</td><td>{schedule.teacher_name ?? 'Por asignar'}</td><td>{schedule.classroom ?? '—'}</td></tr>)}</tbody></table></div> : <EmptyInline/>}</section> }
 function EmptyInline() { return <div className="empty-inline"><Icon name="sparkles"/><span>Aún no hay información para mostrar.</span></div> }
 function EmptyState({ title, text }: { title: string; text: string }) { return <section className="access-denied"><span><Icon name="students" size={30}/></span><h1>{title}</h1><p>{text}</p></section> }
