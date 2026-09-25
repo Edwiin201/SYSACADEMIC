@@ -802,6 +802,75 @@ def normalizar_contrasenas(db) -> None:
             print(f"[OK] Contraseña de '{username}' normalizada a '{password}'")
 
 
+def semilla_solicitudes(db) -> None:
+    """Crea solicitudes de trámite demo (universidad y colegio) si no existen.
+
+    Idempotente: ancla por (estudiante, tipo). Requiere que el catálogo
+    `tipos_solicitud` ya esté sembrado (seed_tipos_solicitud en el arranque).
+    """
+    from app.modules.tramites.models import Solicitud, TipoSolicitud  # noqa: E402
+
+    def _tipo(inst_id: int, code: str):
+        return db.scalar(
+            select(TipoSolicitud).where(
+                TipoSolicitud.institution_id == inst_id,
+                TipoSolicitud.code == code,
+            )
+        )
+
+    def _estudiante(doc: str):
+        return db.scalar(select(Student).where(Student.document_number == doc))
+
+    def _existe(stud_id: int, tipo_id: int) -> bool:
+        return (
+            db.scalar(
+                select(Solicitud.id).where(
+                    Solicitud.student_id == stud_id,
+                    Solicitud.tipo_id == tipo_id,
+                )
+            )
+            is not None
+        )
+
+    # (institution_id, doc_estudiante, code_tipo, detalle, estado, respuesta)
+    escenarios = [
+        (1, "12345678", "constancia-estudios",
+         "Para trámite laboral ante el empleador.", "APROBADA",
+         "Aprobada. Acercarse a Secretaría Académica para el recojo."),
+        (1, "12345678", "solicitud-bachiller",
+         "Egresada del programa; solicito el grado de bachiller.", "PENDIENTE", None),
+        (1, "12345678", "carnet-universitario",
+         "Duplicado del carné por pérdida.", "PENDIENTE", None),
+        (2, "20251234", "traslado",
+         "Cambio de colegio por motivos familiares.", "PENDIENTE", None),
+        (2, "20251235", "constancia-estudios",
+         "Para trámite de beca municipal.", "APROBADA",
+         "Aprobada. Entregada en Dirección."),
+    ]
+    creadas = 0
+    for inst_id, doc, code, detalle, estado, respuesta in escenarios:
+        estudiante = _estudiante(doc)
+        tipo = _tipo(inst_id, code)
+        if estudiante is None or tipo is None:
+            continue
+        if _existe(estudiante.id, tipo.id):
+            continue
+        db.add(
+            Solicitud(
+                institution_id=inst_id,
+                student_id=estudiante.id,
+                tipo_id=tipo.id,
+                estado=estado,
+                detalle=detalle,
+                respuesta=respuesta,
+                fecha_resolucion=datetime.now() if estado == "APROBADA" else None,
+            )
+        )
+        creadas += 1
+    if creadas:
+        print(f"[OK] {creadas} solicitudes de trámite demo sembradas")
+
+
 def main() -> None:
     db = SessionLocal()
     try:
@@ -817,6 +886,8 @@ def main() -> None:
 
         normalizar_contrasenas(db)
 
+        semilla_solicitudes(db)
+
         db.commit()
         print()
 
@@ -830,6 +901,7 @@ def main() -> None:
             "enrollment_courses", "class_sessions", "student_attendance",
             "subperiods", "evaluation_types", "evaluations", "notas",
             "payment_concepts", "cuentas_por_cobrar", "pagos", "pago_detalles",
+            "tipos_solicitud", "solicitudes",
         ]
         for tabla in tablas_seq:
             db.execute(text(

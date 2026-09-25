@@ -31,6 +31,8 @@ from app.modules.institutions.models import Institution
 from app.modules.institutions.routes import router as institutions_router
 from app.modules.audit.routes import router as audit_router
 from app.modules.graduation.routes import router as graduation_router
+from app.modules.tramites.routes import router as tramites_router
+from app.modules.tramites.seed import seed_tipos_solicitud
 from app.modules.institutions.seed import ensure_institution_config
 
 
@@ -107,6 +109,8 @@ async def lifespan(app: FastAPI):
     seed_admin()
     seed_institution()
     ensure_institution_config()
+    # 9) Fase H+: tipos de trámite (solicitudes) por institución
+    seed_tipos_solicitud()
     yield
 
 
@@ -155,6 +159,7 @@ app.include_router(attendance_router, prefix="/api")
 app.include_router(schedules_router, prefix="/api")
 app.include_router(payments_router, prefix="/api")
 app.include_router(graduation_router, prefix="/api")
+app.include_router(tramites_router, prefix="/api")
 app.include_router(audit_router, prefix="/api")
 
 

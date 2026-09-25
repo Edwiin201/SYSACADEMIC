@@ -267,6 +267,8 @@ input::placeholder, textarea::placeholder { color: #b3acc2; }
 /* -- Toolbar de listados (título + botón Crear) ------------------- */
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
 .toolbar h2 { margin: 0; }
+.filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.filter-bar label { display: flex; align-items: center; gap: 6px; font-size: .8rem; color: var(--muted, #666); }
 
 /* -- Botones de acción de fila ------------------------------------ */
 .row-actions { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
@@ -298,7 +300,7 @@ input::placeholder, textarea::placeholder { color: #b3acc2; }
 .muted { color: var(--muted); }.small { font-size: .76rem; }.error { margin: 0; color: var(--danger); font-size: .8rem; }.ok, .warn, .hint { padding: 10px 12px; border-radius: 9px; font-size: .78rem; }
 .ok { color: #166534; border: 1px solid #bbf7d0; background: #f0fdf4; }.warn { color: #92400e; border: 1px solid #fde68a; background: #fffbeb; }.hint { color: #5a3d8f; border: 1px solid #d9cfe8; background: #f4ecfb; }
 .center { min-height: 60vh; display: grid; place-items: center; }.center.col { align-content: center; }
-.badge, .chip { display: inline-flex; width: max-content; padding: 4px 9px; border-radius: 999px; font-size: .68rem; font-weight: 700; }.badge { color: #6A00B5; background: #f1e9fa; }.badge-warn { color: #92400e; background: #fef3c7; }.badge-danger { color: #b91c1c; background: #fee2e2; }.chip { border: 1px solid var(--border); background: white; }
+.badge, .chip { display: inline-flex; width: max-content; padding: 4px 9px; border-radius: 999px; font-size: .68rem; font-weight: 700; }.badge { color: #6A00B5; background: #f1e9fa; }.badge-warn { color: #92400e; background: #fef3c7; }.badge-danger { color: #b91c1c; background: #fee2e2; }.badge-success { color: #166534; background: #dcfce7; }.chip { border: 1px solid var(--border); background: white; }
 .tabs { display: flex; gap: 5px; overflow-x: auto; margin: 0; padding: 5px; border: 1px solid var(--border); border-radius: 12px; background: #ece7f0; scrollbar-width: thin; }
 .tabs button { flex: 0 0 auto; min-height: 37px; border: 0; padding: 8px 14px; border-radius: 8px; color: #8a8296; background: transparent; font-size: .77rem; font-weight: 700; cursor: pointer; transition: color .16s, background .16s, box-shadow .16s; }.tabs button:hover { color: #6A00B5; background: rgba(255,255,255,.5); }.tabs button.active, .tabs button.tab-active { color: #6A00B5; background: white; box-shadow: 0 2px 9px rgba(45,10,78,.09); }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; margin-bottom: 18px; }.form-grid .full { grid-column: 1 / -1; }.check { flex-direction: row; align-items: center; gap: 8px; }.check input { width: auto; }.select-filter { max-width: 340px; margin-bottom: 16px; }.search-input { max-width: 300px; }.nota-input { width: 74px; }

@@ -2,7 +2,7 @@ export type IconName =
   | 'home' | 'building' | 'book' | 'teacher' | 'students' | 'grades'
   | 'attendance' | 'calendar' | 'payments' | 'users' | 'logout' | 'menu'
   | 'arrow' | 'shield' | 'search' | 'bell' | 'sparkles' | 'check'
-  | 'plus' | 'edit' | 'trash' | 'close'
+  | 'plus' | 'edit' | 'trash' | 'close' | 'file'
 
 const paths: Record<IconName, JSX.Element> = {
   home: <><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10M9 20v-6h6v6"/></>,
@@ -27,6 +27,7 @@ const paths: Record<IconName, JSX.Element> = {
   edit: <><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></>,
   trash: <><path d="M4 7h16M10 7V4h4v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></>,
   close: <path d="M6 6l12 12M18 6L6 18"/>,
+  file: <><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/><path d="M9 12h6M9 16h6"/></>,
 }
 
 export default function Icon({ name, size = 20, className = '' }: { name: IconName; size?: number; className?: string }) {

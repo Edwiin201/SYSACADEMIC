@@ -42,6 +42,8 @@ PERMISOS = [
     ("notas:registrar", "ACADEMICO", "Registrar notas"),
     ("notas:consultar", "ACADEMICO", "Consultar notas"),
     ("finanzas:gestionar", "FINANZAS", "Gestionar cobros y pagos"),
+    ("solicitudes:gestionar", "TRAMITES", "Gestionar solicitudes de trámite"),
+    ("solicitudes:crear", "TRAMITES", "Solicitar trámites académicos"),
     ("reportes:consultar", "REPORTES", "Consultar reportes"),
 ]
 
@@ -60,7 +62,11 @@ PERMISOS_POR_ROL = {
         "notas:consultar",
         "horarios:gestionar",
     ],
-    "ESTUDIANTE": ["asistencia:consultar", "notas:consultar"],
+    "ESTUDIANTE": [
+        "asistencia:consultar",
+        "notas:consultar",
+        "solicitudes:crear",
+    ],
     "APODERADO": ["asistencia:consultar", "notas:consultar"],
 }
 

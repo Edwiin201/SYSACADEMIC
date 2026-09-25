@@ -1,0 +1,1 @@
+"""Módulo Solicitudes de trámite: catálogo de tipos y solicitudes por institución."""

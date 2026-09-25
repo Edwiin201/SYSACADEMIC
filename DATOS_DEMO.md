@@ -773,8 +773,41 @@ suya y el backend rechaza cualquier intento de apuntar a otra (HTTP 403).
 
 | Rol | Permisos |
 |---|---|
-| ADMIN_INSTITUCION | `apoderados:gestionar`, `asistencia:consultar`, `asistencia:registrar`, `cursos:gestionar`, `docentes:gestionar`, `estudiantes:gestionar`, `evaluaciones:gestionar`, `finanzas:gestionar`, `horarios:gestionar`, `instituciones:editar`, `matriculas:gestionar`, `notas:consultar`, `notas:registrar`, `periodos:gestionar`, `reportes:consultar`, `salones:gestionar`, `usuarios:gestionar` |
+| ADMIN_INSTITUCION | `apoderados:gestionar`, `asistencia:consultar`, `asistencia:registrar`, `cursos:gestionar`, `docentes:gestionar`, `estudiantes:gestionar`, `evaluaciones:gestionar`, `finanzas:gestionar`, `horarios:gestionar`, `instituciones:editar`, `matriculas:gestionar`, `notas:consultar`, `notas:registrar`, `periodos:gestionar`, `reportes:consultar`, `salones:gestionar`, `solicitudes:crear`, `solicitudes:gestionar`, `usuarios:gestionar` |
 | APODERADO | `asistencia:consultar`, `notas:consultar` |
 | DOCENTE | `asistencia:consultar`, `asistencia:registrar`, `evaluaciones:gestionar`, `horarios:gestionar`, `notas:consultar`, `notas:registrar` |
-| ESTUDIANTE | `asistencia:consultar`, `notas:consultar` |
-| SUPERADMIN | `apoderados:gestionar`, `asistencia:consultar`, `asistencia:registrar`, `cursos:gestionar`, `docentes:gestionar`, `estudiantes:gestionar`, `evaluaciones:gestionar`, `finanzas:gestionar`, `horarios:gestionar`, `instituciones:crear`, `instituciones:editar`, `instituciones:supervisar`, `matriculas:gestionar`, `notas:consultar`, `notas:registrar`, `periodos:gestionar`, `reportes:consultar`, `salones:gestionar`, `usuarios:gestionar` |
+| ESTUDIANTE | `asistencia:consultar`, `notas:consultar`, `solicitudes:crear` |
+| SUPERADMIN | `apoderados:gestionar`, `asistencia:consultar`, `asistencia:registrar`, `cursos:gestionar`, `docentes:gestionar`, `estudiantes:gestionar`, `evaluaciones:gestionar`, `finanzas:gestionar`, `horarios:gestionar`, `instituciones:crear`, `instituciones:editar`, `instituciones:supervisar`, `matriculas:gestionar`, `notas:consultar`, `notas:registrar`, `periodos:gestionar`, `reportes:consultar`, `salones:gestionar`, `solicitudes:crear`, `solicitudes:gestionar`, `usuarios:gestionar` |
+
+## 10. Solicitudes de trámite (módulo nuevo)
+
+Módulo multitenant: los **estudiantes** crean y siguen sus solicitudes (y las
+cancelan mientras estén pendientes); los **administradores** aprueban,
+rechazan, entregan y pueden registrarlas en nombre del estudiante.
+
+Flujo de estado: `PENDIENTE → APROBADA → ENTREGADA` (o `RECHAZADA` /
+`CANCELADA`). Al aprobar/entregar, el botón **Constancia** abre una vista
+imprimible formateada.
+
+### Catálogo de tipos (configurable por institución)
+
+| Institución | Tipos (código) |
+|---|---|
+| Mi Institución Educativa (universidad) | `constancia-estudios`, `constancia-matricula`, `certificado-estudios`, `carnet-universitario`, `duplicado-carnet`, `constancia-egresado`, `solicitud-bachiller`, `solicitud-titulo`, `transferencia`, `egreso`, `retiro-programa`, `convalidacion` |
+| Colegio Los Andes (colegio) | `constancia-estudios`, `constancia-matricula`, `certificado-estudios`, `constancia-no-adeudo`, `traslado`, `retiro-colegio`, `duplicado-boletas` |
+
+El admin los crea, edita o desactiva en **Solicitudes → pestaña Tipos de
+trámite**. Los estudiantes solo ven los tipos activos.
+
+### Solicitudes demo
+
+| # | Institución | Estudiante | Trámite | Estado |
+|---|---|---|---|---|
+| 1 | Universidad | María Gómez | Constancia de estudios | APROBADA |
+| 2 | Universidad | María Gómez | Solicitud de grado de bachiller | PENDIENTE |
+| 3 | Universidad | María Gómez | Duplicado de carné universitario | PENDIENTE |
+| 4 | Colegio | Valentina Mendoza | Documento de traslado | PENDIENTE |
+| 5 | Colegio | Mateo Rojas | Constancia de estudios | APROBADA |
+
+*(Los IDs varían según la base; el seed `semilla_solicitudes` los crea de forma
+idempotente por estudiante+tipo al ejecutar `seed_perfiles.py`.)*
