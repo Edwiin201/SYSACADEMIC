@@ -2,6 +2,7 @@ export type IconName =
   | 'home' | 'building' | 'book' | 'teacher' | 'students' | 'grades'
   | 'attendance' | 'calendar' | 'payments' | 'users' | 'logout' | 'menu'
   | 'arrow' | 'shield' | 'search' | 'bell' | 'sparkles' | 'check'
+  | 'plus' | 'edit' | 'trash' | 'close'
 
 const paths: Record<IconName, JSX.Element> = {
   home: <><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v10h13V10M9 20v-6h6v6"/></>,
@@ -22,6 +23,10 @@ const paths: Record<IconName, JSX.Element> = {
   bell: <><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></>,
   sparkles: <><path d="m12 3 1.3 3.7L17 8l-3.7 1.3L12 13l-1.3-3.7L7 8l3.7-1.3zM5 15l.8 2.2L8 18l-2.2.8L5 21l-.8-2.2L2 18l2.2-.8zM19 14l.7 1.8 1.8.7-1.8.7L19 19l-.7-1.8-1.8-.7 1.8-.7z"/></>,
   check: <path d="m5 12 4 4L19 6"/>,
+  plus: <path d="M12 5v14M5 12h14"/>,
+  edit: <><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></>,
+  trash: <><path d="M4 7h16M10 7V4h4v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></>,
+  close: <path d="M6 6l12 12M18 6L6 18"/>,
 }
 
 export default function Icon({ name, size = 20, className = '' }: { name: IconName; size?: number; className?: string }) {

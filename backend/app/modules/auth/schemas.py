@@ -40,6 +40,22 @@ class UserCreate(BaseModel):
         return self
 
 
+class UserUpdate(BaseModel):
+    email: EmailStr
+    full_name: str = Field(min_length=2, max_length=150)
+    password: str | None = Field(default=None, min_length=6, max_length=128)
+    role: str = Field(default="estudiante", max_length=30)
+    is_active: bool = True
+
+    @model_validator(mode="after")
+    def validar_rol(self):
+        if self.role not in ROLES_PERMITIDOS:
+            raise ValueError(
+                f"Rol inválido. Debe ser uno de: {', '.join(ROLES_PERMITIDOS)}"
+            )
+        return self
+
+
 class UserRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

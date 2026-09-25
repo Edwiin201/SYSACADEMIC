@@ -2,6 +2,9 @@ import { useEffect, useState, type FormEvent } from 'react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
 import PageHeader from '../components/PageHeader'
+import Modal from '../components/Modal'
+import ConfirmDialog from '../components/ConfirmDialog'
+import Icon from '../components/Icon'
 import { getRoleCode, hasAnyPermission } from '../lib/access'
 
 interface Institution {
@@ -294,8 +297,24 @@ function PeriodosTab({ isAdmin }: { isAdmin: boolean }) {
     end_date: '',
     is_active: false,
   })
+  const [modal, setModal] = useState<
+    { mode: 'create' } | { mode: 'edit'; row: AcademicPeriod } | null
+  >(null)
+  const [editForm, setEditForm] = useState({
+    name: '',
+    period_type: 'semestre',
+    start_date: '',
+    end_date: '',
+    is_active: false,
+  })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [pendingDelete, setPendingDelete] = useState<AcademicPeriod | null>(null)
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
+
+  const EMPTY = { name: '', period_type: 'semestre', start_date: '', end_date: '', is_active: false }
 
   function load() {
     api.get<AcademicPeriod[]>('/academic-periods').then((res) => setPeriods(res.data))
@@ -307,123 +326,223 @@ function PeriodosTab({ isAdmin }: { isAdmin: boolean }) {
     setForm((f) => ({ ...f, [field]: value }))
   }
 
+  function openCreate() {
+    setForm(EMPTY)
+    setError('')
+    setModal({ mode: 'create' })
+  }
+
+  function openEdit(row: AcademicPeriod) {
+    setEditForm({
+      name: row.name,
+      period_type: row.period_type,
+      start_date: row.start_date,
+      end_date: row.end_date,
+      is_active: row.is_active,
+    })
+    setError('')
+    setModal({ mode: 'edit', row })
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setBusy(true)
     setError('')
+    setNotice('')
     try {
-      await api.post('/academic-periods', form)
-      setForm({ name: '', period_type: 'semestre', start_date: '', end_date: '', is_active: false })
+      if (modal?.mode === 'edit') {
+        await api.put(`/academic-periods/${modal.row.id}`, editForm)
+        setNotice(`Período ${editForm.name} actualizado.`)
+      } else {
+        await api.post('/academic-periods', form)
+        setNotice(`Período ${form.name} creado.`)
+      }
+      setModal(null)
       load()
     } catch (err: unknown) {
       if (typeof err === 'object' && err !== null && 'response' in err) {
         const e = err as { response?: { data?: { detail?: string } } }
-        setError(e.response?.data?.detail ?? 'Error al crear el período')
+        setError(e.response?.data?.detail ?? 'Error al guardar el período')
       } else {
-        setError('Error al crear el período')
+        setError('Error al guardar el período')
       }
     } finally {
       setBusy(false)
     }
   }
 
-  async function remove(id: number) {
-    if (!confirm('¿Eliminar este período académico?')) return
-    await api.delete(`/academic-periods/${id}`)
-    load()
+  async function confirmDelete() {
+    if (!pendingDelete) return
+    setDeleteBusy(true)
+    setDeleteError('')
+    try {
+      await api.delete(`/academic-periods/${pendingDelete.id}`)
+      setNotice(`Período ${pendingDelete.name} eliminado.`)
+      setPendingDelete(null)
+      load()
+    } catch (err: unknown) {
+      const e = err as { response?: { data?: { detail?: string } } }
+      setDeleteError(
+        e.response?.data?.detail ??
+          'No se pudo eliminar. Verifica que no tenga datos relacionados.',
+      )
+    } finally {
+      setDeleteBusy(false)
+    }
   }
 
   return (
     <div className="panel">
       {isAdmin ? (
-        <form onSubmit={handleSubmit} className="form-grid card">
-          <h2 className="full">Nuevo período académico</h2>
-          <label>
-            Nombre *
-            <input
-              placeholder="Ej.: 2026-I, Año Escolar 2026"
-              value={form.name}
-              onChange={(e) => update('name', e.target.value)}
-              required
-            />
-          </label>
-          <label>
-            Tipo de período *
-            <select value={form.period_type} onChange={(e) => update('period_type', e.target.value)}>
-              {PERIOD_TYPES.map((p) => (
-                <option key={p.value} value={p.value}>{p.label}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Inicio *
-            <input
-              type="date"
-              value={form.start_date}
-              onChange={(e) => update('start_date', e.target.value)}
-              required
-            />
-          </label>
-          <label>
-            Fin *
-            <input
-              type="date"
-              value={form.end_date}
-              onChange={(e) => update('end_date', e.target.value)}
-              required
-            />
-          </label>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={form.is_active}
-              onChange={(e) => update('is_active', e.target.checked)}
-            />
-            Período activo
-          </label>
-          {error && <p className="error full">{error}</p>}
-          <button className="btn btn-primary full" disabled={busy}>
-            {busy ? 'Creando…' : 'Crear período'}
-          </button>
-        </form>
+        <>
+          {notice && <p className="ok">{notice}</p>}
+          <div className="toolbar">
+            <h2>Períodos académicos</h2>
+            <button className="btn btn-primary" onClick={openCreate}>
+              <Icon name="plus" size={16} /> Crear período
+            </button>
+          </div>
+
+          {periods.length === 0 ? (
+            <p className="muted">Aún no hay períodos académicos.</p>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Nombre</th>
+                  <th>Tipo</th>
+                  <th>Inicio</th>
+                  <th>Fin</th>
+                  <th>Estado</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {periods.map((p) => (
+                  <tr key={p.id}>
+                    <td>{p.name}</td>
+                    <td>{PERIOD_TYPES.find((x) => x.value === p.period_type)?.label ?? p.period_type}</td>
+                    <td>{p.start_date}</td>
+                    <td>{p.end_date}</td>
+                    <td>{p.is_active ? <span className="badge">Activo</span> : '—'}</td>
+                    <td>
+                      <div className="row-actions">
+                        <button className="btn-icon" onClick={() => openEdit(p)} title="Editar">
+                          <Icon name="edit" size={14} /> Editar
+                        </button>
+                        <button className="btn-icon danger" onClick={() => setPendingDelete(p)} title="Eliminar">
+                          <Icon name="trash" size={14} /> Eliminar
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+
+          <Modal
+            open={modal !== null}
+            title={modal?.mode === 'create' ? 'Nuevo período académico' : 'Editar período académico'}
+            description="Los períodos permiten agrupar matrículas, salones y evaluaciones."
+            onClose={() => setModal(null)}
+          >
+            <form onSubmit={handleSubmit} className="form-grid">
+              <label className="full">
+                Nombre *
+                <input
+                  placeholder="Ej.: 2026-I, Año Escolar 2026"
+                  value={modal?.mode === 'edit' ? editForm.name : form.name}
+                  onChange={(e) =>
+                    modal?.mode === 'edit'
+                      ? setEditForm((f) => ({ ...f, name: e.target.value }))
+                      : update('name', e.target.value)
+                  }
+                  required
+                />
+              </label>
+              <label>
+                Tipo de período *
+                <select
+                  value={modal?.mode === 'edit' ? editForm.period_type : form.period_type}
+                  onChange={(e) =>
+                    modal?.mode === 'edit'
+                      ? setEditForm((f) => ({ ...f, period_type: e.target.value }))
+                      : update('period_type', e.target.value)
+                  }
+                >
+                  {PERIOD_TYPES.map((p) => (
+                    <option key={p.value} value={p.value}>{p.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Inicio *
+                <input
+                  type="date"
+                  value={modal?.mode === 'edit' ? editForm.start_date : form.start_date}
+                  onChange={(e) =>
+                    modal?.mode === 'edit'
+                      ? setEditForm((f) => ({ ...f, start_date: e.target.value }))
+                      : update('start_date', e.target.value)
+                  }
+                  required
+                />
+              </label>
+              <label>
+                Fin *
+                <input
+                  type="date"
+                  value={modal?.mode === 'edit' ? editForm.end_date : form.end_date}
+                  onChange={(e) =>
+                    modal?.mode === 'edit'
+                      ? setEditForm((f) => ({ ...f, end_date: e.target.value }))
+                      : update('end_date', e.target.value)
+                  }
+                  required
+                />
+              </label>
+              <label className="check full">
+                <input
+                  type="checkbox"
+                  checked={modal?.mode === 'edit' ? editForm.is_active : form.is_active}
+                  onChange={(e) =>
+                    modal?.mode === 'edit'
+                      ? setEditForm((f) => ({ ...f, is_active: e.target.checked }))
+                      : update('is_active', e.target.checked)
+                  }
+                />
+                Período activo
+              </label>
+              {error && <p className="error full">{error}</p>}
+              <button className="btn btn-primary full" disabled={busy}>
+                {busy ? 'Guardando…' : modal?.mode === 'edit' ? 'Guardar cambios' : 'Crear período'}
+              </button>
+            </form>
+          </Modal>
+
+          <ConfirmDialog
+            open={pendingDelete !== null}
+            title="Eliminar período"
+            message={
+              pendingDelete ? (
+                <>
+                  ¿Seguro de eliminar el período <strong>{pendingDelete.name}</strong>? No se
+                  eliminará si tiene salones, matrículas o evaluaciones asociadas.
+                </>
+              ) : null
+            }
+            busy={deleteBusy}
+            error={deleteError}
+            onCancel={() => {
+              setPendingDelete(null)
+              setDeleteError('')
+            }}
+            onConfirm={confirmDelete}
+          />
+        </>
       ) : (
         <p className="muted">Solo administradores pueden gestionar períodos.</p>
-      )}
-
-      <h3>Períodos registrados</h3>
-      {periods.length === 0 ? (
-        <p className="muted">Aún no hay períodos académicos.</p>
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Nombre</th>
-              <th>Tipo</th>
-              <th>Inicio</th>
-              <th>Fin</th>
-              <th>Estado</th>
-              {isAdmin && <th></th>}
-            </tr>
-          </thead>
-          <tbody>
-            {periods.map((p) => (
-              <tr key={p.id}>
-                <td>{p.name}</td>
-                <td>{PERIOD_TYPES.find((x) => x.value === p.period_type)?.label ?? p.period_type}</td>
-                <td>{p.start_date}</td>
-                <td>{p.end_date}</td>
-                <td>{p.is_active ? <span className="badge">Activo</span> : '—'}</td>
-                {isAdmin && (
-                  <td>
-                    <button className="btn btn-ghost small-btn" onClick={() => remove(p.id)}>
-                      Eliminar
-                    </button>
-                  </td>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
       )}
     </div>
   )
@@ -432,9 +551,19 @@ function PeriodosTab({ isAdmin }: { isAdmin: boolean }) {
 /* ── Pestaña 3: Escalas de notas ────────────────────────────────── */
 function EscalasTab({ isAdmin }: { isAdmin: boolean }) {
   const [scales, setScales] = useState<GradingScale[]>([])
+  const [modal, setModal] = useState<
+    { mode: 'create' } | { mode: 'edit'; row: GradingScale } | null
+  >(null)
   const [form, setForm] = useState({ name: '', max_value: '', min_pass_value: '' })
+  const [editForm, setEditForm] = useState({ name: '', max_value: '', min_pass_value: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [pendingDelete, setPendingDelete] = useState<GradingScale | null>(null)
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
+
+  const EMPTY = { name: '', max_value: '', min_pass_value: '' }
 
   function load() {
     api.get<GradingScale[]>('/grading-scales').then((res) => setScales(res.data))
@@ -446,113 +575,204 @@ function EscalasTab({ isAdmin }: { isAdmin: boolean }) {
     setForm((f) => ({ ...f, [field]: value }))
   }
 
+  function openCreate() {
+    setForm(EMPTY)
+    setError('')
+    setModal({ mode: 'create' })
+  }
+
+  function openEdit(row: GradingScale) {
+    setEditForm({
+      name: row.name,
+      max_value: String(row.max_value),
+      min_pass_value: String(row.min_pass_value),
+    })
+    setError('')
+    setModal({ mode: 'edit', row })
+  }
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setBusy(true)
     setError('')
+    setNotice('')
     try {
-      await api.post('/grading-scales', {
-        name: form.name,
-        max_value: Number(form.max_value),
-        min_pass_value: Number(form.min_pass_value),
-      })
-      setForm({ name: '', max_value: '', min_pass_value: '' })
+      if (modal?.mode === 'edit') {
+        await api.put(`/grading-scales/${modal.row.id}`, {
+          name: editForm.name,
+          max_value: Number(editForm.max_value),
+          min_pass_value: Number(editForm.min_pass_value),
+        })
+        setNotice(`Escala ${editForm.name} actualizada.`)
+      } else {
+        await api.post('/grading-scales', {
+          name: form.name,
+          max_value: Number(form.max_value),
+          min_pass_value: Number(form.min_pass_value),
+        })
+        setNotice(`Escala ${form.name} creada.`)
+      }
+      setModal(null)
       load()
     } catch (err: unknown) {
       if (typeof err === 'object' && err !== null && 'response' in err) {
         const e = err as { response?: { data?: { detail?: string } } }
-        setError(e.response?.data?.detail ?? 'Error al crear la escala')
+        setError(e.response?.data?.detail ?? 'Error al guardar la escala')
       } else {
-        setError('Error al crear la escala')
+        setError('Error al guardar la escala')
       }
     } finally {
       setBusy(false)
     }
   }
 
-  async function remove(id: number) {
-    if (!confirm('¿Eliminar esta escala de notas?')) return
-    await api.delete(`/grading-scales/${id}`)
-    load()
+  async function confirmDelete() {
+    if (!pendingDelete) return
+    setDeleteBusy(true)
+    setDeleteError('')
+    try {
+      await api.delete(`/grading-scales/${pendingDelete.id}`)
+      setNotice(`Escala ${pendingDelete.name} eliminada.`)
+      setPendingDelete(null)
+      load()
+    } catch (err: unknown) {
+      const e = err as { response?: { data?: { detail?: string } } }
+      setDeleteError(
+        e.response?.data?.detail ??
+          'No se pudo eliminar. Verifica que no tenga datos relacionados.',
+      )
+    } finally {
+      setDeleteBusy(false)
+    }
   }
 
   return (
     <div className="panel">
       {isAdmin ? (
-        <form onSubmit={handleSubmit} className="form-grid card">
-          <h2 className="full">Nueva escala de notas</h2>
-          <label>
-            Nombre *
-            <input
-              placeholder="Ej.: Escala 0-20, Escala 0-100"
-              value={form.name}
-              onChange={(e) => update('name', e.target.value)}
-              required
-            />
-          </label>
-          <label>
-            Valor máximo *
-            <input
-              type="number"
-              step="0.01"
-              min="0.01"
-              placeholder="Ej.: 20"
-              value={form.max_value}
-              onChange={(e) => update('max_value', e.target.value)}
-              required
-            />
-          </label>
-          <label>
-            Nota mínima aprobatoria *
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              placeholder="Ej.: 10"
-              value={form.min_pass_value}
-              onChange={(e) => update('min_pass_value', e.target.value)}
-              required
-            />
-          </label>
-          {error && <p className="error full">{error}</p>}
-          <button className="btn btn-primary full" disabled={busy}>
-            {busy ? 'Creando…' : 'Crear escala'}
-          </button>
-        </form>
+        <>
+          {notice && <p className="ok">{notice}</p>}
+          <div className="toolbar">
+            <h2>Escalas de notas</h2>
+            <button className="btn btn-primary" onClick={openCreate}>
+              <Icon name="plus" size={16} /> Crear escala
+            </button>
+          </div>
+
+          {scales.length === 0 ? (
+            <p className="muted">Aún no hay escalas de notas.</p>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th>Nombre</th>
+                  <th>Escala</th>
+                  <th>Mínimo aprobatorio</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {scales.map((s) => (
+                  <tr key={s.id}>
+                    <td>{s.name}</td>
+                    <td>0 — {s.max_value}</td>
+                    <td>{s.min_pass_value}</td>
+                    <td>
+                      <div className="row-actions">
+                        <button className="btn-icon" onClick={() => openEdit(s)} title="Editar">
+                          <Icon name="edit" size={14} /> Editar
+                        </button>
+                        <button className="btn-icon danger" onClick={() => setPendingDelete(s)} title="Eliminar">
+                          <Icon name="trash" size={14} /> Eliminar
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+
+          <Modal
+            open={modal !== null}
+            title={modal?.mode === 'create' ? 'Nueva escala de notas' : 'Editar escala de notas'}
+            description="Define el rango de calificación y la nota mínima aprobatoria de la institución."
+            onClose={() => setModal(null)}
+          >
+            <form onSubmit={handleSubmit} className="form-grid">
+              <label className="full">
+                Nombre *
+                <input
+                  placeholder="Ej.: Escala 0-20, Escala 0-100"
+                  value={modal?.mode === 'edit' ? editForm.name : form.name}
+                  onChange={(e) =>
+                    modal?.mode === 'edit'
+                      ? setEditForm((f) => ({ ...f, name: e.target.value }))
+                      : update('name', e.target.value)
+                  }
+                  required
+                />
+              </label>
+              <label>
+                Valor máximo *
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  placeholder="Ej.: 20"
+                  value={modal?.mode === 'edit' ? editForm.max_value : form.max_value}
+                  onChange={(e) =>
+                    modal?.mode === 'edit'
+                      ? setEditForm((f) => ({ ...f, max_value: e.target.value }))
+                      : update('max_value', e.target.value)
+                  }
+                  required
+                />
+              </label>
+              <label>
+                Nota mínima aprobatoria *
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  placeholder="Ej.: 10"
+                  value={modal?.mode === 'edit' ? editForm.min_pass_value : form.min_pass_value}
+                  onChange={(e) =>
+                    modal?.mode === 'edit'
+                      ? setEditForm((f) => ({ ...f, min_pass_value: e.target.value }))
+                      : update('min_pass_value', e.target.value)
+                  }
+                  required
+                />
+              </label>
+              {error && <p className="error full">{error}</p>}
+              <button className="btn btn-primary full" disabled={busy}>
+                {busy ? 'Guardando…' : modal?.mode === 'edit' ? 'Guardar cambios' : 'Crear escala'}
+              </button>
+            </form>
+          </Modal>
+
+          <ConfirmDialog
+            open={pendingDelete !== null}
+            title="Eliminar escala"
+            message={
+              pendingDelete ? (
+                <>
+                  ¿Seguro de eliminar la escala <strong>{pendingDelete.name}</strong>? No se
+                  eliminará si ya tiene evaluaciones registradas con ella.
+                </>
+              ) : null
+            }
+            busy={deleteBusy}
+            error={deleteError}
+            onCancel={() => {
+              setPendingDelete(null)
+              setDeleteError('')
+            }}
+            onConfirm={confirmDelete}
+          />
+        </>
       ) : (
         <p className="muted">Solo administradores pueden gestionar escalas.</p>
-      )}
-
-      <h3>Escalas registradas</h3>
-      {scales.length === 0 ? (
-        <p className="muted">Aún no hay escalas de notas.</p>
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Nombre</th>
-              <th>Escala</th>
-              <th>Mínimo aprobatorio</th>
-              {isAdmin && <th></th>}
-            </tr>
-          </thead>
-          <tbody>
-            {scales.map((s) => (
-              <tr key={s.id}>
-                <td>{s.name}</td>
-                <td>0 — {s.max_value}</td>
-                <td>{s.min_pass_value}</td>
-                {isAdmin && (
-                  <td>
-                    <button className="btn btn-ghost small-btn" onClick={() => remove(s.id)}>
-                      Eliminar
-                    </button>
-                  </td>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
       )}
     </div>
   )

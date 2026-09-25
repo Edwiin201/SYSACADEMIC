@@ -1,9 +1,11 @@
 """Punto de entrada de la API SYSACADEMIC."""
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from app.core.config import settings
 from app.core.database import Base, SessionLocal, engine
@@ -122,6 +124,25 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(IntegrityError)
+async def integrity_error_handler(request: Request, exc: IntegrityError):
+    """Traduce violaciones de integridad (FK/duplicados) a un 409 legible.
+
+    Borrar un registro con datos relacionados (p. ej. un programa con grados)
+    o insertar un valor duplicado llegaría como IntegrityError de SQLAlchemy;
+    sin este handler el cliente vería un 500 genérico.
+    """
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={
+            "detail": (
+                "No se puede completar la operación: el registro tiene datos "
+                "relacionados o ya existe un valor duplicado."
+            )
+        },
+    )
 
 # ── Registro de módulos (cada uno es independiente) ────────────────
 app.include_router(auth_router, prefix="/api")

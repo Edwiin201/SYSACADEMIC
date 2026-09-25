@@ -10,9 +10,11 @@ from app.core.security import create_access_token, hash_password, verify_passwor
 from app.modules.auth.models import Role, User
 from app.modules.auth.schemas import (
     LoginRequest,
+    Message,
     TokenResponse,
     UserCreate,
     UserRead,
+    UserUpdate,
 )
 from app.modules.auth.seed import codigo_para_usuario
 from app.modules.institutions.models import Institution
@@ -93,3 +95,79 @@ def list_users(
     if admin.role_code != "SUPERADMIN":
         query = query.where(User.institution_id == admin.institution_id)
     return db.scalars(query.order_by(User.id)).all()
+
+
+@router.put("/users/{user_id}", response_model=UserRead)
+def update_user(
+    user_id: int,
+    data: UserUpdate,
+    db: Session = Depends(get_db),
+    creator: User = Depends(require_roles("admin")),
+    institution: Institution = Depends(get_active_institution),
+):
+    """Actualiza datos, rol y estado de un usuario (solo administradores)."""
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Usuario no encontrado")
+
+    # El admin institucional solo puede editar usuarios de SU institución y
+    # nunca a un superadmin. El superadmin edita a cualquiera.
+    if creator.role_code != "SUPERADMIN" and (
+        target.role_code == "SUPERADMIN" or target.institution_id != institution.id
+    ):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "No puedes editar a ese usuario",
+        )
+
+    target_role_code = codigo_para_usuario(data.role)
+    if target_role_code == "SUPERADMIN" and creator.role_code != "SUPERADMIN":
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Solo un superadministrador puede asignar el rol de superadministrador",
+        )
+
+    email_owner = db.scalar(select(User).where(User.email == data.email))
+    if email_owner is not None and email_owner.id != user_id:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "El email ya está en uso por otro usuario"
+        )
+
+    rol = db.scalar(select(Role).where(Role.code == target_role_code))
+    target.email = data.email
+    target.full_name = data.full_name
+    target.role_id = rol.id if rol else target.role_id
+    target.is_active = data.is_active
+    if data.password:
+        target.hashed_password = hash_password(data.password)
+    db.commit()
+    db.refresh(target)
+    return target
+
+
+@router.delete("/users/{user_id}", response_model=Message)
+def delete_user(
+    user_id: int,
+    db: Session = Depends(get_db),
+    creator: User = Depends(require_roles("admin")),
+    institution: Institution = Depends(get_active_institution),
+):
+    """Elimina un usuario. Protegido: no puedes eliminar tu propia cuenta."""
+    target = db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Usuario no encontrado")
+    if target.id == creator.id:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "No puedes eliminar tu propia cuenta",
+        )
+    if creator.role_code != "SUPERADMIN" and (
+        target.role_code == "SUPERADMIN" or target.institution_id != institution.id
+    ):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "No puedes eliminar a ese usuario",
+        )
+    db.delete(target)
+    db.commit()
+    return Message(detail="Usuario eliminado")
