@@ -56,6 +56,13 @@ p { line-height: 1.6; }
 .api-status i { width: 7px; height: 7px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 0 3px #dcfce7; }
 .mobile-menu { display: none; width: 38px; height: 38px; background: white; border: 1px solid var(--border); }
 .content { width: 100%; max-width: 1500px; margin: 0 auto; padding: 30px 34px 48px; }
+.app-footer { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; padding: 22px 34px 26px; color: #bdb4ca; background: linear-gradient(175deg, #0a0a0a 0%, #13131a 60%, #160a22 100%); }
+.app-footer-brand { display: flex; align-items: center; gap: 10px; }
+.app-footer-mark { width: 28px; height: 28px; display: inline-grid; place-items: center; border-radius: 8px; color: #1a1206; background: #FDBA30; }
+.app-footer strong { display: block; color: #f5f0fa; font: 800 .82rem 'Manrope', sans-serif; letter-spacing: .02em; }
+.app-footer small { display: block; margin-top: 1px; color: #8b829c; font-size: .64rem; }
+.app-footer p { margin: 0; color: #8b829c; font-size: .7rem; line-height: 1.5; }
+@media (max-width: 650px) { .app-footer { align-items: flex-start; flex-direction: column; padding: 20px; } }
 .sidebar-backdrop { display: none; }
 
 /* Institutional loading */

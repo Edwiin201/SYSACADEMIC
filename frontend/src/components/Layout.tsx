@@ -52,6 +52,13 @@ export default function Layout() {
           </div>
         </header>
         <main className="content"><Outlet /></main>
+        <footer className="app-footer">
+          <div className="app-footer-brand">
+            <span className="app-footer-mark"><Icon name="shield" size={14} /></span>
+            <span><strong>SYS ACADEMIC</strong><small>{tipoMeta?.label ?? 'Gestión educativa'}</small></span>
+          </div>
+          <p>© {new Date().getFullYear()} SYS ACADEMIC · Gestión académica integral · Todos los derechos reservados</p>
+        </footer>
       </div>
     </div>
   )
