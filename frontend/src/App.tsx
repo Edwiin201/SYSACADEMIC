@@ -16,6 +16,7 @@ import Pagos from './pages/Pagos'
 import Reportes from './pages/Reportes'
 import Solicitudes from './pages/Solicitudes'
 import Usuarios from './pages/Usuarios'
+import Ayuda from './pages/Ayuda'
 import Icon from './components/Icon'
 
 export default function App() {
@@ -46,6 +47,7 @@ export default function App() {
           <Route path="/solicitudes" element={<AccessRoute anyOf={['solicitudes:gestionar', 'solicitudes:crear']}><Solicitudes /></AccessRoute>} />
           <Route path="/reportes" element={<AccessRoute anyOf={['reportes:consultar']}><Reportes /></AccessRoute>} />
           <Route path="/usuarios" element={<AccessRoute anyOf={['usuarios:gestionar']}><Usuarios /></AccessRoute>} />
+          <Route path="/ayuda" element={<Ayuda />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

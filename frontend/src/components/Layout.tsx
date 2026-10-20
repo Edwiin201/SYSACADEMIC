@@ -5,6 +5,7 @@ import { getRoleCode, ROLE_META } from '../lib/access'
 import { getInstitutionType, INSTITUCION_META, type InstitutionInfo } from '../lib/institution'
 import { visibleModules } from '../lib/modules'
 import Icon from './Icon'
+import WelcomePrompt from './WelcomePrompt'
 import api from '../services/api'
 
 export default function Layout() {
@@ -94,6 +95,7 @@ export default function Layout() {
           <p>© {new Date().getFullYear()} SYS ACADEMIC · Gestión académica integral · Todos los derechos reservados</p>
         </footer>
       </div>
+      <WelcomePrompt />
     </div>
   )
 }

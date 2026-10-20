@@ -31,6 +31,7 @@ export const MODULES: ModuleDef[] = [
   { to: '/solicitudes', label: 'Solicitudes', desc: 'Trámites, constancias y carnés.', icon: 'file', tone: 'rose', permissions: ['solicitudes:gestionar', 'solicitudes:crear'] },
   { to: '/reportes', label: 'Reportes', desc: 'Indicadores, listados y estadísticas.', icon: 'chart', tone: 'amber', permissions: ['reportes:consultar'] },
   { to: '/usuarios', label: 'Usuarios y roles', desc: 'Accesos y permisos.', icon: 'users', tone: 'slate', permissions: ['usuarios:gestionar'] },
+  { to: '/ayuda', label: 'Ayuda', desc: 'Guías interactivas paso a paso.', icon: 'help', tone: 'violet', end: true, permissions: [] },
 ]
 
 /** Módulos visibles según los permisos RBAC del usuario. */
