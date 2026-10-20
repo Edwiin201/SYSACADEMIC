@@ -15,19 +15,27 @@ SYSACADEMIC/
 │   │   ├── core/             # Configuración, conexión a BD, seguridad (JWT)
 │   │   ├── modules/          # ★ Módulos independientes
 │   │   │   ├── auth/         #   Usuarios, roles, login (✓ implementado)
-│   │   │   ├── institutions/ #   Configuración universidad/colegio (pendiente)
-│   │   │   ├── academics/    #   Carreras, grados, materias (pendiente)
-│   │   │   ├── students/     #   Estudiantes y matrícula (pendiente)
-│   │   │   ├── grades/       #   Notas y calificaciones (pendiente)
-│   │   │   ├── attendance/   #   Asistencia (pendiente)
-│   │   │   ├── schedules/    #   Horarios (pendiente)
-│   │   │   └── payments/     #   Pagos y cobros (pendiente)
+│   │   │   ├── institutions/ #   Configuración universidad/colegio (✓ implementado)
+│   │   │   ├── academics/    #   Carreras, grados, materias (✓ implementado)
+│   │   │   ├── students/     #   Estudiantes y matrícula (✓ implementado)
+│   │   │   ├── grades/       #   Notas y calificaciones (✓ implementado)
+│   │   │   ├── attendance/   #   Asistencia (✓ implementado)
+│   │   │   ├── schedules/    #   Horarios (✓ implementado)
+│   │   │   ├── payments/     #   Pagos y cobros (✓ implementado)
+│   │   │   ├── tramites/     #   Solicitudes y tipos de trámite (✓ implementado)
+│   │   │   └── reports/      #   Reportes e indicadores por rol (✓ implementado)
 │   ├── requirements.txt
 │   └── .env                  # Configuración local (no versionar)
+├── docs/
+│   ├── ddl_final.sql          # DDL consolidado del modelo de tesis
+│   ├── modelo_bd_propuesto.sql
+│   ├── diagrama_er.md
+│   └── backups/               # Respaldos de la BD (pg_dump, versionados)
 └── frontend/                 # Aplicación web en React (Vite + TypeScript)
     └── src/
-        ├── pages/            # Una página por módulo
-        ├── components/       # Layout, rutas protegidas
+        ├── pages/            # Una página por módulo (+ Ayuda)
+        ├── components/       # Layout, rutas protegidas, modales, GuidedTour
+        ├── lib/              # Registro de módulos, permisos, tours guiados
         ├── context/          # Estado de autenticación
         └── services/         # Cliente HTTP (axios)
 ```
@@ -70,6 +78,34 @@ npm run dev
 
 Abre **http://localhost:5173** en Chrome e inicia sesión.
 
+> **Arranque rápido (Windows):** `.\levantar.ps1` levanta PostgreSQL, el backend y el
+> frontend de una sola vez (es idempotente: no reinstala lo que ya existe).
+
+### 4. Respaldo y restauración de la base de datos
+
+Los respaldos se guardan versionados en `docs/backups/` (formato SQL plano de `pg_dump`).
+
+**Crear un respaldo:**
+
+```powershell
+$pg   = "$env:ProgramFiles\PostgreSQL\17\bin"
+$stamp = Get-Date -Format 'yyyy-MM-dd_HHmm'
+$env:PGPASSWORD = 'SysAcademic2026'
+& "$pg\pg_dump.exe" -h 127.0.0.1 -p 5432 -U sysacademic -d sysacademic_db `
+  --no-owner --no-privileges --encoding=UTF8 -f "docs\backups\sysacademic_db_$stamp.sql"
+```
+
+**Restaurar un respaldo** (recrea la BD desde cero):
+
+```powershell
+& "$pg\psql.exe" -h 127.0.0.1 -p 5432 -U postgres -c "DROP DATABASE IF EXISTS sysacademic_db;"
+& "$pg\psql.exe" -h 127.0.0.1 -p 5432 -U postgres -c "CREATE DATABASE sysacademic_db OWNER sysacademic;"
+& "$pg\psql.exe" -h 127.0.0.1 -p 5432 -U sysacademic -d sysacademic_db -f "docs\backups\<archivo>.sql"
+```
+
+> El último respaldo incluido en el repositorio es la fuente más rápida para dejar
+> el sistema con datos de demostración listos para usar (ver [`DATOS_DEMO.md`](./DATOS_DEMO.md)).
+
 ---
 
 ## ✅ Hoja de ruta
@@ -86,7 +122,31 @@ Abre **http://localhost:5173** en Chrome e inicia sesión.
 | 8 | Horarios | ✅ Implementado |
 | 9 | Pagos y Cobros | ✅ Implementado |
 | 10 | Usuarios y permisos desde la interfaz | ✅ Implementado |
-| 11 | Documentación y manual de la tesis | ⏳ Pendiente |
+| 11 | Solicitudes y Trámites (tipos configurables, flujo de estados, constancia imprimible) | ✅ Implementado |
+| 12 | Reportes e indicadores por rol (pestañas, impresión y exportación CSV) | ✅ Implementado |
+| 13 | Guía interactiva (centro de ayuda, tours guiados por rol, bienvenida de primera visita) | ✅ Implementado |
+| 14 | Documentación y manual de la tesis | ⏳ Pendiente |
+
+### 🔎 Detalle de los últimos módulos
+
+**Solicitudes y Trámites** (`backend/app/modules/tramites/`)
+- Catálogo de *tipos de solicitud* configurable por institución (CRUD).
+- Flujo de estados: `PENDIENTE → APROBADA → ENTREGADA` (o `RECHAZADA` / `CANCELADA`).
+- El administrador aprueba/rechaza y entrega; el estudiante puede cancelar mientras esté pendiente.
+- Constancia imprimible con folio (`window.print()`, sin dependencias externas).
+
+**Reportes** (`backend/app/modules/reports/`)
+- Pestañas por reporte con *scoping* según rol (el docente solo ve sus cursos).
+- Impresión en ventana lista para papel y exportación a CSV.
+- Indicadores de resumen, matrículas, notas, asistencia, cobros y solicitudes.
+
+**Guía interactiva** (`frontend/src/lib/tours.ts`, `GuidedTour.tsx`, `pages/Ayuda.tsx`)
+- Spotlight con [driver.js](https://driverjs.com/) (MIT): atenúa la pantalla y solo ilumina
+  el elemento del paso actual.
+- ~10 tours guiados por rol (crear docentes, matricular, notas, asistencia, pagos,
+  solicitudes, reportes) + recorrido de bienvenida automático en la primera sesión
+  de cada usuario (se recuerda en `localStorage`).
+- Centro de ayuda con las guías disponibles según el rol y un glosario de conceptos.
 
 ### 🗺️ Migración hacia el modelo de datos propuesto (tesis)
 
@@ -111,12 +171,17 @@ en [`docs/modelo_bd_propuesto.sql`](./docs/modelo_bd_propuesto.sql).
 
 ## 🔐 Roles del sistema
 
-| Rol | Descripción |
-|-----|-------------|
-| `admin` | Administra toda la institución |
-| `docente` | Registra notas y asistencia |
-| `estudiante` | Consulta su información |
-| `representante` | Representante legal del estudiante (colegio) |
+El rol efectivo se deriva del **RBAC** (tablas `roles`, `permissions`,
+`role_permissions`). El código del rol se expone en `GET /api/auth/me` como
+`role_code`.
+
+| Código (`role_code`) | Alto nivel | Descripción |
+|----------------------|-----------|-------------|
+| `SUPERADMIN` | Superadministrador | Consola global (multi-institución): administra todas las instituciones |
+| `ADMIN_INSTITUCION` | `admin` | Administra su institución: académico, estudiantes, notas, pagos, trámites, reportes |
+| `DOCENTE` | `docente` | Registra notas y asistencia; ve reportes de sus cursos |
+| `ESTUDIANTE` | `estudiante` | Consulta su información, notas, asistencia y sus trámites |
+| `APODERADO` | `representante` | Representante legal del estudiante (solo colegio) |
 
 ### 🖥️ Vistas del frontend (rol × tipo de institución)
 
@@ -140,3 +205,31 @@ contenido) y el **tipo de institución** (`colegio` / `universidad`), que define
   una institución tipo `universidad`, se muestra un aviso y no la vista de apoderado.
 - Fuente del tipo: `GET /api/institutions/current` → `institution.type`
   (resuelto por el contexto multiinstitución `X-Institution-Id`).
+
+---
+
+## 🧩 Módulos y navegación
+
+El menú lateral y la grilla de accesos del Dashboard se generan desde un
+**registro único de módulos** (`frontend/src/lib/modules.ts`), de modo que rutas,
+permisos, iconos y etiquetas nunca se desincronizan. Un módulo con
+`permissions: []` es visible para todos los roles.
+
+| Módulo | Ruta | Permiso requerido |
+|--------|------|-------------------|
+| Resumen | `/` | — (todos) |
+| Institución | `/institucion` | `instituciones:editar` / `instituciones:supervisar` |
+| Gestión académica | `/academico` | `periodos:gestionar` / `cursos:gestionar` / `salones:gestionar` |
+| Docentes | `/docentes` | `docentes:gestionar` |
+| Estudiantes | `/estudiantes` | `estudiantes:gestionar` / `matriculas:gestionar` |
+| Notas | `/notas` | `notas:consultar` / `notas:registrar` |
+| Asistencia | `/asistencia` | `asistencia:consultar` / `asistencia:registrar` |
+| Horarios | `/horarios` | `horarios:gestionar` |
+| Pagos y cobros | `/pagos` | `finanzas:gestionar` |
+| Solicitudes | `/solicitudes` | `solicitudes:gestionar` / `solicitudes:crear` |
+| Reportes | `/reportes` | `reportes:consultar` |
+| Usuarios y roles | `/usuarios` | `usuarios:gestionar` |
+| Ayuda | `/ayuda` | — (todos) |
+
+> La comprobación de acceso usa `hasAnyPermission(user, [...])`: la matriz de
+> permisos efectivos llega desde el backend en `/api/auth/me`.

@@ -24,3 +24,6 @@ frontend/tsconfig.node.tsbuildinfo
 
 # Dump binario del usuario (no versionar)
 /AAAAA.sql
+
+# Respaldos de la BD: se versiona una copia por hito en docs/backups/.
+# (No se ignoran; ver README → "Respaldo y restauración de la base de datos".)
