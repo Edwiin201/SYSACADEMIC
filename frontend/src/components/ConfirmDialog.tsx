@@ -7,6 +7,8 @@ interface ConfirmDialogProps {
   message: ReactNode
   confirmLabel?: string
   cancelLabel?: string
+  /** Texto del botón mientras la operación está en curso. */
+  busyLabel?: string
   busy?: boolean
   error?: string
   onCancel: () => void
@@ -23,6 +25,7 @@ export default function ConfirmDialog({
   message,
   confirmLabel = 'Eliminar',
   cancelLabel = 'Cancelar',
+  busyLabel = 'Eliminando…',
   busy = false,
   error = '',
   onCancel,
@@ -40,7 +43,7 @@ export default function ConfirmDialog({
             {cancelLabel}
           </button>
           <button className="btn btn-danger" onClick={onConfirm} disabled={busy}>
-            {busy ? 'Eliminando…' : confirmLabel}
+            {busy ? busyLabel : confirmLabel}
           </button>
         </>
       }

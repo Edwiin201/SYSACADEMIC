@@ -700,6 +700,8 @@ export default function Solicitudes() {
         title="Cancelar solicitud"
         busy={deleteBusy}
         error={deleteError}
+        confirmLabel="Sí, cancelar"
+        busyLabel="Cancelando…"
         onCancel={() => setPendingCancel(null)}
         onConfirm={confirmCancel}
         message={

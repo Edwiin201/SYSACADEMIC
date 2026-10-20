@@ -805,9 +805,10 @@ trámite**. Los estudiantes solo ven los tipos activos.
 |---|---|---|---|---|
 | 1 | Universidad | María Gómez | Constancia de estudios | APROBADA |
 | 2 | Universidad | María Gómez | Solicitud de grado de bachiller | PENDIENTE |
-| 3 | Universidad | María Gómez | Duplicado de carné universitario | PENDIENTE |
-| 4 | Colegio | Valentina Mendoza | Documento de traslado | PENDIENTE |
-| 5 | Colegio | Mateo Rojas | Constancia de estudios | APROBADA |
+| 3 | Universidad | María Gómez | Duplicado de carné universitario | APROBADA |
+| 4 | Universidad | María Gómez | Constancia de matrícula | CANCELADA (prueba de QA) |
+| 5 | Colegio | Valentina Mendoza | Documento de traslado | PENDIENTE |
+| 6 | Colegio | Mateo Rojas | Constancia de estudios | APROBADA |
 
 *(Los IDs varían según la base; el seed `semilla_solicitudes` los crea de forma
 idempotente por estudiante+tipo al ejecutar `seed_perfiles.py`.)*
