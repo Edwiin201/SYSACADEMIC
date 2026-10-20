@@ -29,6 +29,7 @@ export const MODULES: ModuleDef[] = [
   { to: '/horarios', label: 'Horarios', desc: 'Clases, aulas y docentes.', icon: 'calendar', tone: 'pink', permissions: ['horarios:gestionar'] },
   { to: '/pagos', label: 'Pagos y cobros', desc: 'Cartera y movimientos.', icon: 'payments', tone: 'indigo', permissions: ['finanzas:gestionar'] },
   { to: '/solicitudes', label: 'Solicitudes', desc: 'Trámites, constancias y carnés.', icon: 'file', tone: 'rose', permissions: ['solicitudes:gestionar', 'solicitudes:crear'] },
+  { to: '/reportes', label: 'Reportes', desc: 'Indicadores, listados y estadísticas.', icon: 'chart', tone: 'amber', permissions: ['reportes:consultar'] },
   { to: '/usuarios', label: 'Usuarios y roles', desc: 'Accesos y permisos.', icon: 'users', tone: 'slate', permissions: ['usuarios:gestionar'] },
 ]
 

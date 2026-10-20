@@ -775,7 +775,7 @@ suya y el backend rechaza cualquier intento de apuntar a otra (HTTP 403).
 |---|---|
 | ADMIN_INSTITUCION | `apoderados:gestionar`, `asistencia:consultar`, `asistencia:registrar`, `cursos:gestionar`, `docentes:gestionar`, `estudiantes:gestionar`, `evaluaciones:gestionar`, `finanzas:gestionar`, `horarios:gestionar`, `instituciones:editar`, `matriculas:gestionar`, `notas:consultar`, `notas:registrar`, `periodos:gestionar`, `reportes:consultar`, `salones:gestionar`, `solicitudes:crear`, `solicitudes:gestionar`, `usuarios:gestionar` |
 | APODERADO | `asistencia:consultar`, `notas:consultar` |
-| DOCENTE | `asistencia:consultar`, `asistencia:registrar`, `evaluaciones:gestionar`, `horarios:gestionar`, `notas:consultar`, `notas:registrar` |
+| DOCENTE | `asistencia:consultar`, `asistencia:registrar`, `evaluaciones:gestionar`, `horarios:gestionar`, `notas:consultar`, `notas:registrar`, `reportes:consultar` |
 | ESTUDIANTE | `asistencia:consultar`, `notas:consultar`, `solicitudes:crear` |
 | SUPERADMIN | `apoderados:gestionar`, `asistencia:consultar`, `asistencia:registrar`, `cursos:gestionar`, `docentes:gestionar`, `estudiantes:gestionar`, `evaluaciones:gestionar`, `finanzas:gestionar`, `horarios:gestionar`, `instituciones:crear`, `instituciones:editar`, `instituciones:supervisar`, `matriculas:gestionar`, `notas:consultar`, `notas:registrar`, `periodos:gestionar`, `reportes:consultar`, `salones:gestionar`, `solicitudes:crear`, `solicitudes:gestionar`, `usuarios:gestionar` |
 
@@ -811,3 +811,25 @@ trámite**. Los estudiantes solo ven los tipos activos.
 
 *(Los IDs varían según la base; el seed `semilla_solicitudes` los crea de forma
 idempotente por estudiante+tipo al ejecutar `seed_perfiles.py`.)*
+
+## 11. Reportes (módulo nuevo)
+
+Página **Reportes** (permiso `reportes:consultar`): cada pestaña genera un
+reporte con filtros (período, programa, grado y fechas) y botones **Imprimir**
+(ventana con hoja lista para papel) y **Exportar CSV**.
+
+| Reporte | Quién lo ve | Contenido |
+|---|---|---|
+| Resumen | Admin / Superadmin | KPIs: matrículas activas, docentes, promedio general, asistencia 30 días, cobrado, saldo por cobrar, solicitudes pendientes |
+| Matrículas | Admin / Superadmin | Matrículas por programa, grado y sección (activos/retirados/egresados) |
+| Notas | Admin / Superadmin / Docente | Promedio por estudiante y curso, alumnos en riesgo (filtro "solo en riesgo"). El docente solo ve sus materias asignadas |
+| Asistencia | Admin / Superadmin / Docente | Presentes/faltas/tardanzas/justificados por estudiante con rango de fechas. El docente solo ve sus sesiones/salones |
+| Cobros | Admin / Superadmin | Cartera por concepto (monto/cobrado/saldo) y mayores deudores |
+| Solicitudes | Admin / Superadmin | Solicitudes de trámite por tipo y estado |
+| Instituciones | Solo SUPERADMIN | Comparativo global: estudiantes, docentes, matrículas, cobrado y saldo por institución |
+
+Endpoints (`GET /api/reports/...`): `resumen`, `matriculas`, `notas`,
+`asistencia`, `cobros`, `solicitudes`, `instituciones`. El scoping es por rol:
+el admin solo consulta su institución activa (`X-Institution-Id`), el docente
+solo sus clases, y `instituciones` devuelve 403 a cualquier rol distinto de
+SUPERADMIN.

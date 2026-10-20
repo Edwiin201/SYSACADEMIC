@@ -61,6 +61,7 @@ PERMISOS_POR_ROL = {
         "notas:registrar",
         "notas:consultar",
         "horarios:gestionar",
+        "reportes:consultar",
     ],
     "ESTUDIANTE": [
         "asistencia:consultar",

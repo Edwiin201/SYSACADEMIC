@@ -33,6 +33,7 @@ from app.modules.audit.routes import router as audit_router
 from app.modules.graduation.routes import router as graduation_router
 from app.modules.tramites.routes import router as tramites_router
 from app.modules.tramites.seed import seed_tipos_solicitud
+from app.modules.reports.routes import router as reports_router
 from app.modules.institutions.seed import ensure_institution_config
 
 
@@ -160,6 +161,7 @@ app.include_router(schedules_router, prefix="/api")
 app.include_router(payments_router, prefix="/api")
 app.include_router(graduation_router, prefix="/api")
 app.include_router(tramites_router, prefix="/api")
+app.include_router(reports_router, prefix="/api")
 app.include_router(audit_router, prefix="/api")
 
 
