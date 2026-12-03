@@ -1,6 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import api from '../services/api'
 import { useAuth } from '../context/AuthContext'
+import PageHeader from '../components/PageHeader'
+import Modal from '../components/Modal'
+import ConfirmDialog from '../components/ConfirmDialog'
+import Icon from '../components/Icon'
+import { hasAdminRole } from '../lib/access'
 
 interface Program { id: number; name: string }
 interface Grade { id: number; program_id: number; name: string }
@@ -40,9 +45,32 @@ const DAYS = [
   { value: 'sabado', label: 'Sábado' },
 ]
 
+/** Campos del formulario de clase (idénticos al crear y al editar). */
+interface ScheduleForm {
+  subject_id: string
+  teacher_id: string
+  salon_id: string
+  day_of_week: string
+  start_time: string
+  end_time: string
+  classroom: string
+}
+
+const EMPTY_FORM: ScheduleForm = {
+  subject_id: '',
+  teacher_id: '',
+  salon_id: '',
+  day_of_week: 'lunes',
+  start_time: '07:00',
+  end_time: '07:45',
+  classroom: '',
+}
+
+type ModalState = { mode: 'create' } | { mode: 'edit'; row: Schedule } | null
+
 export default function Horarios() {
   const { user } = useAuth()
-  const isAdmin = user?.role === 'admin'
+  const isAdmin = hasAdminRole(user)
 
   const [programs, setPrograms] = useState<Program[]>([])
   const [grades, setGrades] = useState<Grade[]>([])
@@ -57,18 +85,15 @@ export default function Horarios() {
     grade_id: '',
     section_id: '',
   })
-  const [form, setForm] = useState({
-    subject_id: '',
-    teacher_id: '',
-    salon_id: '',
-    day_of_week: 'lunes',
-    start_time: '07:00',
-    end_time: '07:45',
-    classroom: '',
-  })
+  const [modal, setModal] = useState<ModalState>(null)
+  const [form, setForm] = useState<ScheduleForm>(EMPTY_FORM)
+  const [editForm, setEditForm] = useState<ScheduleForm>(EMPTY_FORM)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
+  const [notice, setNotice] = useState('')
+  const [pendingDelete, setPendingDelete] = useState<Schedule | null>(null)
+  const [deleteBusy, setDeleteBusy] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
 
   useEffect(() => {
     api.get<Program[]>('/academic/programs').then((res) => {
@@ -104,7 +129,7 @@ export default function Horarios() {
     api.get<Teacher[]>('/people/docentes').then((res) => setTeachers(res.data))
   }, [])
 
-  useEffect(() => {
+  function load() {
     if (!filters.program_id || !filters.grade_id) return
     api
       .get<Schedule[]>('/schedules', {
@@ -115,73 +140,131 @@ export default function Horarios() {
         },
       })
       .then((res) => setSchedules(res.data))
+  }
+
+  useEffect(() => {
+    load()
   }, [filters.program_id, filters.grade_id, filters.section_id])
 
   const subjectName = (id: number) => subjects.find((s) => s.id === id)?.name ?? '—'
   const salonLabel = (s: Salon) =>
     [s.period_name, s.grade_name, s.section_name].filter(Boolean).join(' · ')
+  const dayLabel = (value: string) => DAYS.find((d) => d.value === value)?.label ?? value
+  const teacherLabel = (t: Teacher) => `${t.first_name} ${t.last_name} (${t.code})`
+  const clock = (value: string) => value.slice(0, 5)
+
+  const gradeName = grades.find((g) => String(g.id) === filters.grade_id)?.name ?? '…'
+  const sectionName = filters.section_id
+    ? sections.find((s) => String(s.id) === filters.section_id)?.name ?? ''
+    : ''
+  const targetLabel = sectionName ? `${gradeName} — ${sectionName}` : gradeName
+
+  const sortedSchedules = [...schedules].sort((a, b) => {
+    const byDay = DAYS.findIndex((d) => d.value === a.day_of_week) -
+      DAYS.findIndex((d) => d.value === b.day_of_week)
+    if (byDay !== 0) return byDay
+    return clock(a.start_time) < clock(b.start_time) ? -1 : clock(a.start_time) > clock(b.start_time) ? 1 : 0
+  })
+
+  /** Formulario visible: el de edición si el modal está en modo editar. */
+  function currentForm(): ScheduleForm {
+    return modal?.mode === 'edit' ? editForm : form
+  }
+
+  function update(field: keyof ScheduleForm, value: string) {
+    if (modal?.mode === 'edit') setEditForm((f) => ({ ...f, [field]: value }))
+    else setForm((f) => ({ ...f, [field]: value }))
+  }
+
+  function openCreate() {
+    setForm({ ...EMPTY_FORM, subject_id: subjects[0] ? String(subjects[0].id) : '' })
+    setError('')
+    setModal({ mode: 'create' })
+  }
+
+  function openEdit(row: Schedule) {
+    setEditForm({
+      subject_id: String(row.subject_id),
+      teacher_id: row.teacher_id ? String(row.teacher_id) : '',
+      salon_id: row.salon_id ? String(row.salon_id) : '',
+      day_of_week: DAYS.some((d) => d.value === row.day_of_week) ? row.day_of_week : 'lunes',
+      start_time: clock(row.start_time),
+      end_time: clock(row.end_time),
+      classroom: row.classroom ?? '',
+    })
+    setError('')
+    setModal({ mode: 'edit', row })
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
+    if (!modal) return
+    const data = currentForm()
     setBusy(true)
     setError('')
-    setMessage('')
+    setNotice('')
     try {
-      await api.post('/schedules', {
+      const payload = {
         program_id: Number(filters.program_id),
         grade_id: Number(filters.grade_id),
         section_id: filters.section_id ? Number(filters.section_id) : null,
-        subject_id: Number(form.subject_id),
-        teacher_id: form.teacher_id ? Number(form.teacher_id) : null,
-        salon_id: form.salon_id ? Number(form.salon_id) : null,
-        day_of_week: form.day_of_week,
-        start_time: form.start_time,
-        end_time: form.end_time,
-        classroom: form.classroom || null,
-      })
-      setMessage('Clase agregada al horario.')
-      const res = await api.get<Schedule[]>('/schedules', {
-        params: {
-          program_id: filters.program_id,
-          grade_id: filters.grade_id,
-          section_id: filters.section_id || undefined,
-        },
-      })
-      setSchedules(res.data)
+        subject_id: Number(data.subject_id),
+        teacher_id: data.teacher_id ? Number(data.teacher_id) : null,
+        salon_id: data.salon_id ? Number(data.salon_id) : null,
+        day_of_week: data.day_of_week,
+        start_time: data.start_time,
+        end_time: data.end_time,
+        classroom: data.classroom || null,
+      }
+      if (modal.mode === 'edit') {
+        await api.put(`/schedules/${modal.row.id}`, payload)
+        setNotice(`Clase de ${subjectName(payload.subject_id)} actualizada.`)
+      } else {
+        await api.post('/schedules', payload)
+        setNotice('Clase agregada al horario.')
+      }
+      setModal(null)
+      load()
     } catch (err: unknown) {
       const ex = err as { response?: { data?: { detail?: string } } }
-      setError(ex.response?.data?.detail ?? 'Error al crear la clase')
+      setError(ex.response?.data?.detail ?? 'Error al guardar la clase del horario')
     } finally {
       setBusy(false)
     }
   }
 
-  async function remove(id: number) {
-    if (!confirm('¿Eliminar esta clase del horario?')) return
-    await api.delete(`/schedules/${id}`)
-    const res = await api.get<Schedule[]>('/schedules', {
-      params: {
-        program_id: filters.program_id,
-        grade_id: filters.grade_id,
-        section_id: filters.section_id || undefined,
-      },
-    })
-    setSchedules(res.data)
+  async function confirmDelete() {
+    if (!pendingDelete) return
+    setDeleteBusy(true)
+    setDeleteError('')
+    try {
+      await api.delete(`/schedules/${pendingDelete.id}`)
+      setNotice(
+        `Clase de ${subjectName(pendingDelete.subject_id)} el ${dayLabel(pendingDelete.day_of_week)} eliminada.`,
+      )
+      setPendingDelete(null)
+      load()
+    } catch (err: unknown) {
+      const ex = err as { response?: { data?: { detail?: string } } }
+      setDeleteError(
+        ex.response?.data?.detail ??
+          'No se pudo eliminar la clase. Verifica que no tenga datos relacionados.',
+      )
+    } finally {
+      setDeleteBusy(false)
+    }
   }
 
-  const entriesByDay = (day: string) =>
-    schedules
-      .filter((s) => s.day_of_week === day)
-      .sort((a, b) => (a.start_time < b.start_time ? -1 : 1))
+  const active = currentForm()
 
   return (
-    <div>
-      <h1>🗓️ Horarios</h1>
-      <p className="muted">
-        Asigna materias a días y horas por curso para construir la parrilla
-        semanal. Cada clase puede asignar un docente (por asignación) y un
-        salón.
-      </p>
+    <div className="module-page">
+      <PageHeader
+        icon="calendar"
+        eyebrow="Planificación académica"
+        title="Horarios"
+        description="Organiza la jornada semanal por curso, materia, docente y aula."
+      />
 
       <div className="card form-grid">
         <label>
@@ -220,14 +303,86 @@ export default function Horarios() {
         </label>
       </div>
 
-      {isAdmin && (
-        <form onSubmit={handleSubmit} className="form-grid card">
-          <h2 className="full">Nueva clase</h2>
+      {notice && <p className="ok">{notice}</p>}
+
+      <div className="toolbar">
+        <h2>Horario de {targetLabel}</h2>
+        {isAdmin && (
+          <button className="btn btn-primary" onClick={openCreate}>
+            <Icon name="plus" size={16} /> Crear horario
+          </button>
+        )}
+      </div>
+
+      {schedules.length === 0 ? (
+        <p className="muted">Aún no hay clases en este horario.</p>
+      ) : (
+        <div className="card panel">
+          <table>
+            <thead>
+              <tr>
+                <th>Día</th>
+                <th>Hora</th>
+                <th>Materia</th>
+                <th>Docente</th>
+                <th>Salón</th>
+                <th>Aula</th>
+                {isAdmin && <th></th>}
+              </tr>
+            </thead>
+            <tbody>
+              {sortedSchedules.map((s) => (
+                <tr key={s.id}>
+                  <td><strong>{dayLabel(s.day_of_week)}</strong></td>
+                  <td>{clock(s.start_time)}–{clock(s.end_time)}</td>
+                  <td>{subjectName(s.subject_id)}</td>
+                  <td>{s.teacher_name ?? '—'}</td>
+                  <td>{s.salon_name ?? '—'}</td>
+                  <td>{s.classroom ?? '—'}</td>
+                  {isAdmin && (
+                    <td>
+                      <div className="row-actions">
+                        <button className="btn-icon" onClick={() => openEdit(s)} title="Editar">
+                          <Icon name="edit" size={14} /> Editar
+                        </button>
+                        <button
+                          className="btn-icon danger"
+                          onClick={() => {
+                            setDeleteError('')
+                            setPendingDelete(s)
+                          }}
+                          title="Eliminar"
+                        >
+                          <Icon name="trash" size={14} /> Eliminar
+                        </button>
+                      </div>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Modal crear / editar */}
+      <Modal
+        open={modal !== null}
+        title={modal?.mode === 'edit' ? 'Editar clase' : 'Nueva clase'}
+        description={
+          modal?.mode === 'edit'
+            ? `${subjectName(modal.row.subject_id)} · ${dayLabel(modal.row.day_of_week)} ${clock(modal.row.start_time)}`
+            : `Se agregará al horario de ${targetLabel}.`
+        }
+        onClose={() => setModal(null)}
+        size="lg"
+      >
+        <form onSubmit={handleSubmit} className="form-grid">
           <label>
             Materia *
             <select
-              value={form.subject_id}
-              onChange={(e) => setForm({ ...form, subject_id: e.target.value })}
+              value={active.subject_id}
+              onChange={(e) => update('subject_id', e.target.value)}
               required
             >
               {subjects.map((s) => (
@@ -237,38 +392,25 @@ export default function Horarios() {
           </label>
           <label>
             Docente (asignación)
-            <select
-              value={form.teacher_id}
-              onChange={(e) => setForm({ ...form, teacher_id: e.target.value })}
-            >
+            <select value={active.teacher_id} onChange={(e) => update('teacher_id', e.target.value)}>
               <option value="">— Sin docente —</option>
               {teachers.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.first_name} {t.last_name} ({t.code})
-                </option>
+                <option key={t.id} value={t.id}>{teacherLabel(t)}</option>
               ))}
             </select>
           </label>
           <label>
             Salón
-            <select
-              value={form.salon_id}
-              onChange={(e) => setForm({ ...form, salon_id: e.target.value })}
-            >
+            <select value={active.salon_id} onChange={(e) => update('salon_id', e.target.value)}>
               <option value="">— Sin salón —</option>
               {salons.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {salonLabel(s)}
-                </option>
+                <option key={s.id} value={s.id}>{salonLabel(s)}</option>
               ))}
             </select>
           </label>
           <label>
             Día *
-            <select
-              value={form.day_of_week}
-              onChange={(e) => setForm({ ...form, day_of_week: e.target.value })}
-            >
+            <select value={active.day_of_week} onChange={(e) => update('day_of_week', e.target.value)}>
               {DAYS.map((d) => (
                 <option key={d.value} value={d.value}>{d.label}</option>
               ))}
@@ -278,8 +420,8 @@ export default function Horarios() {
             Hora inicio *
             <input
               type="time"
-              value={form.start_time}
-              onChange={(e) => setForm({ ...form, start_time: e.target.value })}
+              value={active.start_time}
+              onChange={(e) => update('start_time', e.target.value)}
               required
             />
           </label>
@@ -287,8 +429,8 @@ export default function Horarios() {
             Hora fin *
             <input
               type="time"
-              value={form.end_time}
-              onChange={(e) => setForm({ ...form, end_time: e.target.value })}
+              value={active.end_time}
+              onChange={(e) => update('end_time', e.target.value)}
               required
             />
           </label>
@@ -296,64 +438,43 @@ export default function Horarios() {
             Aula
             <input
               placeholder="Ej.: A-101"
-              value={form.classroom}
-              onChange={(e) => setForm({ ...form, classroom: e.target.value })}
+              value={active.classroom}
+              onChange={(e) => update('classroom', e.target.value)}
             />
           </label>
           {error && <p className="error full">{error}</p>}
-          {message && <p className="ok full">{message}</p>}
           <button className="btn btn-primary full" disabled={busy}>
-            {busy ? 'Agregando…' : 'Agregar clase'}
+            {busy
+              ? 'Guardando…'
+              : modal?.mode === 'edit'
+                ? 'Guardar cambios'
+                : 'Agregar clase'}
           </button>
         </form>
-      )}
+      </Modal>
 
-      <h3>
-        Horario de{' '}
-        {grades.find((g) => String(g.id) === filters.grade_id)?.name ?? '…'}
-        {filters.section_id
-          ? ` — ${sections.find((s) => String(s.id) === filters.section_id)?.name ?? ''}`
-          : ''}
-      </h3>
-
-      {schedules.length === 0 ? (
-        <p className="muted">Aún no hay clases en este horario.</p>
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              {DAYS.map((d) => (
-                <th key={d.value}>{d.label}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              {DAYS.map((d) => (
-                <td key={d.value}>
-                  {entriesByDay(d.value).map((s) => (
-                    <div key={s.id} className="schedule-chip">
-                      <strong>{s.start_time.slice(0, 5)}–{s.end_time.slice(0, 5)}</strong>
-                      <div>{subjectName(s.subject_id)}</div>
-                      {s.teacher_name && <small>👨‍🏫 {s.teacher_name}</small>}
-                      {s.salon_name && <small>🏫 {s.salon_name}</small>}
-                      {s.classroom && <small>📌 {s.classroom}</small>}
-                      {isAdmin && (
-                        <button
-                          className="btn btn-ghost small-btn"
-                          onClick={() => remove(s.id)}
-                        >
-                          ✕
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </td>
-              ))}
-            </tr>
-          </tbody>
-        </table>
-      )}
+      {/* Confirmación de borrado */}
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title="Eliminar clase"
+        message={
+          pendingDelete ? (
+            <>
+              ¿Seguro de eliminar la clase de <strong>{subjectName(pendingDelete.subject_id)}</strong>{' '}
+              ({dayLabel(pendingDelete.day_of_week)}, {clock(pendingDelete.start_time)}–
+              {clock(pendingDelete.end_time)})? No se eliminará si tiene asistencia registrada o
+              clases vinculadas.
+            </>
+          ) : null
+        }
+        busy={deleteBusy}
+        error={deleteError}
+        onCancel={() => {
+          setPendingDelete(null)
+          setDeleteError('')
+        }}
+        onConfirm={confirmDelete}
+      />
     </div>
   )
 }
